@@ -1,0 +1,45 @@
+name: CDSP Session Probe (arm64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cdsp-session-probe
+    paths:
+      - "examples/android_cdsp_session_probe/**"
+      - ".github/workflows/cdsp-session-probe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK and CMake
+        run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - name: Configure
+        run: >
+          cmake -S examples/android_cdsp_session_probe
+          -B build/cdsp-probe
+          -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
+          -DANDROID_ABI=arm64-v8a
+          -DANDROID_PLATFORM=android-26
+          -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build/cdsp-probe --parallel 2
+
+      - name: Upload native library
+        uses: actions/upload-artifact@v4
+        with:
+          name: cdsp-session-probe-arm64
+          path: build/cdsp-probe/libcdsp_session_probe.so
+          if-no-files-found: error
