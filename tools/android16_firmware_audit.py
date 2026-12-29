@@ -827,12 +827,22 @@ for partition, root in fs_roots:
                 for objtool in ("aarch64-linux-gnu-objdump", "objdump"):
                     if not shutil.which(objtool):
                         continue
-                    dump = subprocess.run([objtool, "-drwC", f"--start-address=0x{addr:x}",
-                                           f"--stop-address=0x{addr+length:x}", str(path)],
-                                          capture_output=True, text=True, errors="replace")
+                    stop = addr + length
+                    if label.startswith("CONFIGUART_BAUD_TABLE"):
+                        # These addresses are lookup-table data, so use section-aware
+                        # raw dumping rather than relying on disassembly of data bytes.
+                        dump = subprocess.run([objtool, "-s", f"--start-address=0x{addr:x}",
+                                               f"--stop-address=0x{stop:x}", str(path)],
+                                              capture_output=True, text=True, errors="replace")
+                    else:
+                        dump = subprocess.run([objtool, "-drwC", f"--start-address=0x{addr:x}",
+                                               f"--stop-address=0x{stop:x}", str(path)],
+                                              capture_output=True, text=True, errors="replace")
                     if dump.stdout:
-                        report.append(f"  {label}: VA=0x{addr:x}; tool={objtool}")
-                        report.extend("    " + ln[:500] for ln in dump.stdout.splitlines()[:100])
+                        report.append(f"  {label}: VA=0x{addr:x}; range=0x{addr:x}-0x{stop:x}; tool={objtool}")
+                        # Never truncate the Init thunk: the previous 100-line cap
+                        # cut off the final instructions needed to trace Open/UART.
+                        report.extend("    " + ln[:500] for ln in dump.stdout.splitlines())
                         break
         for label, token in target_specs[kind]:
             matches = []
