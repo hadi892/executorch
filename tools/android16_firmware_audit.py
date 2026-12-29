@@ -127,7 +127,7 @@ super_images = [p for p in normalized if p.name.lower().endswith("super.img") or
 for super_image in super_images:
     if shutil.which("lpunpack"):
         lp_dir.mkdir(parents=True, exist_ok=True)
-        cmd = ["lpunpack", str(super_image), str(lp_dir)]
+        cmd = ["lpunpack", "-p", "vendor", "-p", "vendor_dlkm", "-p", "odm", "-p", "odm_dlkm", "-p", "system_dlkm", str(super_image), str(lp_dir)]
         try:
             subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             report.append(f"LPUNPACK OK: {super_image.name}")
