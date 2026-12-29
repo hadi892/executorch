@@ -89,7 +89,7 @@ jobs:
             --out-dir work/components \
             --threads 8
 
-      # Also inspect the exact boot-image kernel for built-in FM radio transport.
+      # Inspect built-in FM transport, Iris V4L2 driver and SMD channel markers.
       - name: Inventory partitions and inspect extracted vendor firmware
         shell: bash
         run: |
