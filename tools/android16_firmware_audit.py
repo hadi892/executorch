@@ -223,6 +223,61 @@ for p in sorted(set(normalized)):
     except Exception:
         pass
 
+# Inspect the exact Android boot-image kernel for a built-in Iris FM transport.
+# radio_iris_transport may be built into Image rather than shipped as a .ko;
+# absence from vendor_dlkm/system_dlkm alone is therefore not conclusive.
+report.append("")
+report.append("EXACT BOOT KERNEL FM TRANSPORT INSPECTION")
+boot_images = [p for p in normalized if re.search(r"(?:^|__)boot\\.img$", p.name.lower()) and "vendor_boot" not in p.name.lower() and "init_boot" not in p.name.lower()]
+if not boot_images:
+    report.append("BOOT IMAGE: no standalone boot.img was extracted; built-in transport status remains unresolved.")
+else:
+    for boot_image in boot_images:
+        try:
+            with boot_image.open("rb") as fh:
+                hdr = fh.read(64)
+            if hdr[:8] != b"ANDROID!":
+                report.append(f"BOOT IMAGE: {boot_image.name} does not have Android boot magic; skipped.")
+                continue
+            kernel_size = int.from_bytes(hdr[8:12], "little")
+            header_version = int.from_bytes(hdr[40:44], "little")
+            page_size = 4096 if header_version >= 3 else int.from_bytes(hdr[36:40], "little")
+            if page_size < 2048 or page_size > 65536 or kernel_size <= 0 or page_size + kernel_size > boot_image.stat().st_size:
+                report.append(f"BOOT IMAGE: implausible header values (version={header_version}, page={page_size}, kernel={kernel_size}); skipped.")
+                continue
+            kernel_path = work / f"{boot_image.stem}_kernel.bin"
+            with boot_image.open("rb") as src, kernel_path.open("wb") as dst:
+                src.seek(page_size)
+                shutil.copyfileobj(src, dst, length=kernel_size)
+            report.append(f"BOOT KERNEL: {boot_image.name}; header_version={header_version}; page_size={page_size}; kernel_size={kernel_size}; extracted={kernel_path.name}")
+            report.append("  FILE: " + subprocess.run(["file", "-b", str(kernel_path)], capture_output=True, text=True).stdout.strip())
+            raw = kernel_path.read_bytes()
+            terms = re.compile(r"(radio_iris_transport|fmsmd_set|APPS_FM|SMD_APPS_WCNSS|radio[-_]iris|irisradio|radio0|V4L2_CID_PRIVATE_IRIS|CONFIG_RADIO_IRIS_TRANSPORT|CONFIG_MEDIA_RADIO|CONFIG_RADIO_IRIS|CONFIG_BTFM_SLIM)", re.I)
+            strings_out = subprocess.run(["strings", "-a", "-n", "5", str(kernel_path)], capture_output=True, text=True).stdout if shutil.which("strings") else ""
+            hits = [line.strip() for line in strings_out.splitlines() if terms.search(line)]
+            report.append(f"  FM KERNEL STRING HITS: {len(hits)}")
+            report.extend("    STR: " + line[:300] for line in hits[:200])
+            # Extract CONFIG_IKCONFIG if the kernel embeds it.
+            start = raw.find(b"IKCFG_ST")
+            end = raw.find(b"IKCFG_ED", start + 8) if start >= 0 else -1
+            if start >= 0 and end > start:
+                try:
+                    import gzip
+                    config = gzip.decompress(raw[start + 8:end]).decode("utf-8", "replace")
+                    report.append("  EMBEDDED KERNEL CONFIG: found")
+                    cfg_hits = [line for line in config.splitlines() if re.search(r"(CONFIG_(MEDIA_RADIO|RADIO_IRIS|RADIO_IRIS_TRANSPORT|BTFM_SLIM|MEDIA_SUPPORT)|# CONFIG_(MEDIA_RADIO|RADIO_IRIS|RADIO_IRIS_TRANSPORT|BTFM_SLIM|MEDIA_SUPPORT))", line)]
+                    report.extend("    CONFIG: " + line for line in cfg_hits[:100])
+                except Exception as exc:
+                    report.append(f"  EMBEDDED KERNEL CONFIG: marker found but decompression failed: {exc}")
+            else:
+                report.append("  EMBEDDED KERNEL CONFIG: IKCONFIG_ST/IKCFG_ED markers not found; config flags remain unresolved from this image.")
+            if any("radio_iris_transport" in line.lower() or "fmsmd_set" in line.lower() for line in hits):
+                report.append("  INTERPRETATION: kernel image contains Iris transport identifiers; this is evidence of compiled code/strings, but registration and runtime SMD channel availability still require source/config correlation.")
+            else:
+                report.append("  INTERPRETATION: no Iris transport identifiers were found in the extracted kernel strings; this is not absolute proof of absence if code/data were optimized or encoded.")
+        except Exception as exc:
+            report.append(f"BOOT KERNEL INSPECTION ERROR: {type(exc).__name__}: {exc}")
+
 # Search extracted filesystem trees for tuner, modem, RF, FM and CDSP evidence.
 keywords = re.compile(
     r"\b(dvb(?:[-_ ]?[ths][0-9x]*)?|siano|rtc6226|bt_fm_slim|fm_dl|fmradio|"
