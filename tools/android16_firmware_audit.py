@@ -821,7 +821,7 @@ for partition, root in fs_roots:
         if kind == "BT_QTI_IMPL":
             # The 64-bit DataHandler::Init symbol is a 4-byte thunk to 0x4bd94.
             # Dump the thunk destination and the baud lookup tables used by ConfigUart.
-            for addr, length, label in ((0x4bd94, 0x180, "DATAHANDLER_INIT_THUNK_DESTINATION"),
+            for addr, length, label in ((0x4bd94, 0x23c, "DATAHANDLER_INIT_THUNK_DESTINATION_FULL_4BD94_TO_4BFD0"),
                                         (0x318fc, 0x5c, "CONFIGUART_BAUD_TABLE_A"),
                                         (0x31958, 0x5c, "CONFIGUART_BAUD_TABLE_B")):
                 for objtool in ("aarch64-linux-gnu-objdump", "objdump"):
