@@ -1,4 +1,4 @@
-name: Android 16 firmware RF-CDSP audit
+name: Android 16 firmware RF-CDSP audit (built-in FM transport)
 
 on:
   push:
