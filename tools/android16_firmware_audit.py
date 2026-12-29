@@ -319,7 +319,7 @@ policy_terms = re.compile(
 )
 fm_binary_terms = re.compile(
     r"(HCI_FM|FM_|/dev/|slim|radio|transport|recv|transmit|tune|seek|"
-    r"rds|audio|ioctl|open\\(|read\\(|write\\(|socket|helium)",
+    r"rds|audio|ioctl|open\(|read\(|write\(|socket|helium)",
     re.I,
 )
 for partition, root in fs_roots:
