@@ -794,24 +794,40 @@ for partition, root in fs_roots:
             for mangled, address, size, section in matches:
                 report.append(f"  FUNCTION: {label}; symbol={mangled}; address=0x{address}; size={size}; section={section}")
                 disassembled = False
+                # Disassemble the exact virtual-address range. Symbol-name filtering
+                # can return only the ELF header on some llvm-objdump builds.
+                try:
+                    start_addr = int(address, 16)
+                    byte_size = int(size, 10)
+                    is_32bit = path.read_bytes()[:5] == b"\\x7fELF\\x01"
+                    is_thumb = is_32bit and bool(start_addr & 1)
+                    start_addr &= ~1
+                    stop_addr = start_addr + byte_size
+                except Exception as exc:
+                    report.append(f"    ADDRESS RANGE ERROR: {type(exc).__name__}: {exc}")
+                    start_addr = stop_addr = 0
+                    is_thumb = False
                 for tool_name in ("llvm-objdump", "aarch64-linux-gnu-objdump", "objdump"):
-                    if not shutil.which(tool_name):
+                    if not shutil.which(tool_name) or stop_addr <= start_addr:
                         continue
-                    cmd = ([tool_name, "-drwC", f"--disassemble-symbols={mangled}", str(path)]
-                           if tool_name == "llvm-objdump"
-                           else [tool_name, "-drwC", "--disassemble=" + mangled, str(path)])
+                    cmd = [tool_name, "-drwC",
+                           f"--start-address=0x{start_addr:x}",
+                           f"--stop-address=0x{stop_addr:x}"]
+                    if tool_name == "llvm-objdump" and is_thumb:
+                        cmd += ["-M", "force-thumb"]
+                    cmd.append(str(path))
                     proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
                     output = proc.stdout or ""
-                    if output and proc.returncode == 0:
-                        report.append(f"    DISASSEMBLER: {tool_name}; exit=0")
+                    if output and proc.returncode == 0 and re.search(r"^\\s*[0-9a-f]+:", output, re.M):
+                        report.append(f"    DISASSEMBLER: {tool_name}; exit=0; range=0x{start_addr:x}-0x{stop_addr:x}; thumb={is_thumb}")
                         lines = output.splitlines()
-                        report.extend("      " + ln[:500] for ln in lines[:500])
+                        report.extend("      " + ln[:500] for ln in lines[-600:])
                         disassembled = True
                         break
                     if proc.stderr:
                         report.append(f"    {tool_name} ERROR: {proc.stderr[:500].replace(chr(10), ' ')}")
                 if not disassembled:
-                    report.append("    TARGETED DISASSEMBLY: unavailable for this symbol; inspect address/size and relocation records above.")
+                    report.append("    TARGETED DISASSEMBLY: unavailable for exact address range; inspect symbol and relocation records above.")
 
 # DTBO overlays: show complete node ancestry and properties around UART,
 # Bluetooth and WCN3990 references. The base-DTB view above is not a substitute
