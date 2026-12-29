@@ -123,7 +123,7 @@ for path in raw_images:
         report.append(f"IMAGE NORMALIZE ERROR: {path.name}: {exc}")
 
 # If AP contains a dynamic super image, unpack the RF-relevant logical partitions.
-super_images = [p for p in normalized if p.name.lower().endswith("super.img") or "super__" in p.name.lower()]
+super_images = [p for p in normalized if "super" in p.name.lower()]
 for super_image in super_images:
     if shutil.which("lpunpack"):
         lp_dir.mkdir(parents=True, exist_ok=True)
