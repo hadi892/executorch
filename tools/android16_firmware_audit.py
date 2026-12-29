@@ -726,7 +726,7 @@ for partition, path, kind in target_elfs:
         hits = [ln.strip() for ln in st.splitlines()
                 if re.search(r"(DataHandler|sendData|SendData|FmHci|IBluetoothHci|IFmHci|"
                              r"(/dev/tty|/dev/uart|hci_uart|bt_vendor|libbt-hci|"
-                             r"UART|SMD|FM command|FM_Tx|HCI)", ln, re.I)]
+                             r"UART|SMD|FM command|FM_Tx|HCI))", ln, re.I)]
         report.append(f"  TRANSPORT STRINGS: {len(hits)}")
         report.extend("    " + ln[:500] for ln in hits[:500])
     # Function-level disassembly: call targets and relocations reveal whether the
