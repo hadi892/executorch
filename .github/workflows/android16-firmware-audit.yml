@@ -89,6 +89,7 @@ jobs:
             --out-dir work/components \
             --threads 8
 
+      # Also inspect the exact boot-image kernel for built-in FM radio transport.
       - name: Inventory partitions and inspect extracted vendor firmware
         shell: bash
         run: |
