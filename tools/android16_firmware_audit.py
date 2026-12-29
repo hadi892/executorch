@@ -807,13 +807,17 @@ for partition, root in fs_roots:
                     report.append(f"    ADDRESS RANGE ERROR: {type(exc).__name__}: {exc}")
                     start_addr = stop_addr = 0
                     is_thumb = False
-                for tool_name in ("llvm-objdump", "aarch64-linux-gnu-objdump", "objdump"):
+                is_64bit = path.read_bytes()[:5] == b"\\x7fELF\\x02"
+                tools_to_try = (("aarch64-linux-gnu-objdump", "llvm-objdump", "objdump")
+                                if is_64bit else
+                                ("arm-linux-gnueabi-objdump", "llvm-objdump", "objdump"))
+                for tool_name in tools_to_try:
                     if not shutil.which(tool_name) or stop_addr <= start_addr:
                         continue
                     cmd = [tool_name, "-drwC",
                            f"--start-address=0x{start_addr:x}",
                            f"--stop-address=0x{stop_addr:x}"]
-                    if tool_name == "llvm-objdump" and is_thumb:
+                    if is_thumb:
                         cmd += ["-M", "force-thumb"]
                     cmd.append(str(path))
                     proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
