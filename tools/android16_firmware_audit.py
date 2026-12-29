@@ -253,7 +253,7 @@ else:
             report.append(f"BOOT KERNEL: {boot_image.name}; header_version={header_version}; page_size={page_size}; kernel_size={kernel_size}; extracted={kernel_path.name}")
             report.append("  FILE: " + subprocess.run(["file", "-b", str(kernel_path)], capture_output=True, text=True).stdout.strip())
             raw = kernel_path.read_bytes()
-            terms = re.compile(r"(radio_iris_transport|fmsmd_set|APPS_FM|SMD_APPS_WCNSS|radio[-_]iris|irisradio|iris_fm|radio_hci_|hci_fm|Qualcomm FM Radio|FM Radio Transceiver|radio0|V4L2_CID_PRIVATE_IRIS|CONFIG_RADIO_IRIS_TRANSPORT|CONFIG_MEDIA_RADIO|CONFIG_RADIO_IRIS|CONFIG_BTFM_SLIM)", re.I)
+            terms = re.compile(r"(radio_iris_transport|fmsmd_set|APPS_FM|SMD_APPS_WCNSS|radio[-_]iris|irisradio|iris_fm|radio_hci_|hci_fm|Qualcomm FM Radio|FM Radio Transceiver|radio0|V4L2_CID_PRIVATE_IRIS|CONFIG_RADIO_IRIS_TRANSPORT|CONFIG_MEDIA_RADIO|CONFIG_RADIO_IRIS|CONFIG_BTFM_SLIM|hci_uart_qca|qca_serdev_driver|qcom,wcn3990-bt|CONFIG_BT_HCIUART|CONFIG_BT_QCA|hci_qca)", re.I)
             strings_out = subprocess.run(["strings", "-a", "-n", "5", str(kernel_path)], capture_output=True, text=True).stdout if shutil.which("strings") else ""
             hits = [line.strip() for line in strings_out.splitlines() if terms.search(line)]
             report.append(f"  FM KERNEL STRING HITS: {len(hits)}")
@@ -266,7 +266,7 @@ else:
                     import gzip
                     config = gzip.decompress(raw[start + 8:end]).decode("utf-8", "replace")
                     report.append("  EMBEDDED KERNEL CONFIG: found")
-                    cfg_hits = [line for line in config.splitlines() if re.search(r"(CONFIG_(MEDIA_RADIO|VIDEO_V4L2|VIDEO_DEV|RADIO_IRIS|RADIO_IRIS_TRANSPORT|BTFM_SLIM|MEDIA_SUPPORT)|# CONFIG_(MEDIA_RADIO|VIDEO_V4L2|VIDEO_DEV|RADIO_IRIS|RADIO_IRIS_TRANSPORT|BTFM_SLIM|MEDIA_SUPPORT))", line)]
+                    cfg_hits = [line for line in config.splitlines() if re.search(r"(CONFIG_(MEDIA_RADIO|VIDEO_V4L2|VIDEO_DEV|RADIO_IRIS|RADIO_IRIS_TRANSPORT|BTFM_SLIM|MEDIA_SUPPORT|BT|BT_HCIUART|BT_QCA)|# CONFIG_(MEDIA_RADIO|VIDEO_V4L2|VIDEO_DEV|RADIO_IRIS|RADIO_IRIS_TRANSPORT|BTFM_SLIM|MEDIA_SUPPORT|BT|BT_HCIUART|BT_QCA))", line)]
                     report.extend("    CONFIG: " + line for line in cfg_hits[:100])
                 except Exception as exc:
                     report.append(f"  EMBEDDED KERNEL CONFIG: marker found but decompression failed: {exc}")
@@ -399,6 +399,19 @@ for base_image in base_candidates:
                         ln, re.I)]
                     report.append(f"    BASE_DTS_RELEVANT_LINES: {len(selected)}")
                     report.extend("      " + ln[:420] for ln in selected[:260])
+                    # Capture complete UART/BT node context and ancestry, not only strings.
+                    report.append("    BASE_DTS_WCN_UART_NODE_CONTEXT")
+                    stack = []
+                    for line_no, line in enumerate(lines):
+                        stripped = line.strip()
+                        if stripped.endswith("{"):
+                            stack.append(stripped[:-1].strip())
+                        if re.search(r"bt_wcn3990|qcom,wcn3990-bt|qup_uart@|serial@|bluetooth\s*\{", stripped, re.I):
+                            report.append(f"      NODE line={line_no+1}: /{'/'.join(stack)}")
+                            lo, hi = max(0, line_no-12), min(len(lines), line_no+30)
+                            report.extend(f"        DTS[{n+1}]: {lines[n].strip()[:500]}" for n in range(lo, hi))
+                        if stripped == "};" and stack:
+                            stack.pop()
                 elif proc.stderr:
                     report.append("    BASE_DTC_ERROR: " + proc.stderr[:1600].replace("\\n", " "))
     except Exception as exc:
