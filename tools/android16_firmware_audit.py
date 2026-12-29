@@ -764,6 +764,10 @@ target_specs = {
         ("DataHandler::Init", r"DataHandler4Init"),
         ("DataHandler::Open", r"DataHandler4Open"),
         ("DataHandler::SendData", r"DataHandler8SendData"),
+        ("UartController::Init", r"UartController4Init"),
+        ("HciUartTransport::OpenUart", r"HciUartTransport8OpenUart"),
+        ("HciUartTransport::InitTransport", r"HciUartTransport13InitTransport"),
+        ("HciUartTransport::Init", r"HciUartTransport4Init"),
     ],
     "FM_IMPL": [
         ("FmHci::initialize", r"FmHci10initialize"),
