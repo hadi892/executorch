@@ -252,7 +252,7 @@ else:
             report.append(f"BOOT KERNEL: {boot_image.name}; header_version={header_version}; page_size={page_size}; kernel_size={kernel_size}; extracted={kernel_path.name}")
             report.append("  FILE: " + subprocess.run(["file", "-b", str(kernel_path)], capture_output=True, text=True).stdout.strip())
             raw = kernel_path.read_bytes()
-            terms = re.compile(r"(radio_iris_transport|fmsmd_set|APPS_FM|SMD_APPS_WCNSS|radio[-_]iris|irisradio|radio0|V4L2_CID_PRIVATE_IRIS|CONFIG_RADIO_IRIS_TRANSPORT|CONFIG_MEDIA_RADIO|CONFIG_RADIO_IRIS|CONFIG_BTFM_SLIM)", re.I)
+            terms = re.compile(r"(radio_iris_transport|fmsmd_set|APPS_FM|SMD_APPS_WCNSS|radio[-_]iris|irisradio|iris_fm|radio_hci_|hci_fm|Qualcomm FM Radio|FM Radio Transceiver|radio0|V4L2_CID_PRIVATE_IRIS|CONFIG_RADIO_IRIS_TRANSPORT|CONFIG_MEDIA_RADIO|CONFIG_RADIO_IRIS|CONFIG_BTFM_SLIM)", re.I)
             strings_out = subprocess.run(["strings", "-a", "-n", "5", str(kernel_path)], capture_output=True, text=True).stdout if shutil.which("strings") else ""
             hits = [line.strip() for line in strings_out.splitlines() if terms.search(line)]
             report.append(f"  FM KERNEL STRING HITS: {len(hits)}")
