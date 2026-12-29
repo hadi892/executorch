@@ -818,11 +818,16 @@ for partition, root in fs_roots:
                            f"--start-address=0x{start_addr:x}",
                            f"--stop-address=0x{stop_addr:x}"]
                     if is_thumb:
-                        cmd += ["-M", "force-thumb"]
+                        # GNU binutils accepts -M force-thumb. LLVM instead needs
+                        # an explicit Thumb triple; passing -M makes it fail.
+                        if tool_name == "llvm-objdump":
+                            cmd += ["--triple=thumbv7a-linux-android"]
+                        else:
+                            cmd += ["-M", "force-thumb"]
                     cmd.append(str(path))
                     proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
                     output = proc.stdout or ""
-                    if output and proc.returncode == 0 and re.search(r"^\\s*[0-9a-f]+:", output, re.M):
+                    if output and proc.returncode == 0 and re.search(r"^\s*[0-9a-f]+:", output, re.M):
                         report.append(f"    DISASSEMBLER: {tool_name}; exit=0; range=0x{start_addr:x}-0x{stop_addr:x}; thumb={is_thumb}")
                         lines = output.splitlines()
                         report.extend("      " + ln[:500] for ln in lines[-600:])
