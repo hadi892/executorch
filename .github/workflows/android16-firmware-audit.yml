@@ -70,6 +70,8 @@ jobs:
           git -C /tmp/lpunpack-src remote add origin https://github.com/LonelyFool/lpunpack_and_lpmake.git
           git -C /tmp/lpunpack-src fetch --depth 1 origin 7ec860cfa95ed83dec579ab0459aad1c35ad48e4
           git -C /tmp/lpunpack-src checkout --detach FETCH_HEAD
+          # The pinned AOSP-derived source relies on a transitive include removed by newer libstdc++.
+          sed -i '1i#include <algorithm>' /tmp/lpunpack-src/lib/liblp/utility.cpp
           cd /tmp/lpunpack-src
           bash ./make.sh
           test -x /tmp/lpunpack-src/bin/lpunpack
