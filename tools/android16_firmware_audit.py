@@ -753,6 +753,66 @@ for partition, path, kind in target_elfs:
     else:
         report.append("  DISASSEMBLY: unavailable.")
 
+# Targeted symbol disassembly: the broad objdump pass can omit labels for
+# alias/thunk symbols or bury requested methods among template instantiations.
+# Disassemble each exact defined function by its ELF mangled symbol, retaining
+# relocations and the complete function body. Proprietary ELF files stay ephemeral.
+report.append("")
+report.append("TARGETED MACHINE-CODE DISASSEMBLY: FM <-> BLUETOOTH DATA PATH")
+target_specs = {
+    "BT_QTI_IMPL": [
+        ("DataHandler::Init", r"DataHandler4Init"),
+        ("DataHandler::Open", r"DataHandler4Open"),
+        ("DataHandler::SendData", r"DataHandler8SendData"),
+    ],
+    "FM_IMPL": [
+        ("FmHci::initialize", r"FmHci10initialize"),
+        ("FmHci::sendDataToController", r"FmHci20sendDataToController"),
+    ],
+}
+for partition, root in fs_roots:
+    for path in sorted(root.rglob("*.so")):
+        kind = ("BT_QTI_IMPL" if bt_impl_names.search(path.name)
+                else "FM_IMPL" if fm_impl_names.search(path.name) else None)
+        if not kind:
+            continue
+        report.append(f"TARGETED ELF: {kind}: {path}")
+        syms = subprocess.run(["readelf", "-Ws", str(path)],
+                              capture_output=True, text=True, errors="replace").stdout
+        for label, token in target_specs[kind]:
+            matches = []
+            for line in syms.splitlines():
+                fields = line.split()
+                if len(fields) < 8 or not re.search(r"\\bFUNC\\b", line):
+                    continue
+                if fields[6] == "UND" or not re.search(token, fields[-1]):
+                    continue
+                matches.append((fields[-1], fields[1], fields[2], fields[6]))
+            if not matches:
+                report.append(f"  {label}: no defined function symbol found")
+                continue
+            for mangled, address, size, section in matches:
+                report.append(f"  FUNCTION: {label}; symbol={mangled}; address=0x{address}; size={size}; section={section}")
+                disassembled = False
+                for tool_name in ("llvm-objdump", "aarch64-linux-gnu-objdump", "objdump"):
+                    if not shutil.which(tool_name):
+                        continue
+                    cmd = ([tool_name, "-drwC", f"--disassemble-symbols={mangled}", str(path)]
+                           if tool_name == "llvm-objdump"
+                           else [tool_name, "-drwC", "--disassemble=" + mangled, str(path)])
+                    proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+                    output = proc.stdout or ""
+                    if output and proc.returncode == 0:
+                        report.append(f"    DISASSEMBLER: {tool_name}; exit=0")
+                        lines = output.splitlines()
+                        report.extend("      " + ln[:500] for ln in lines[:500])
+                        disassembled = True
+                        break
+                    if proc.stderr:
+                        report.append(f"    {tool_name} ERROR: {proc.stderr[:500].replace(chr(10), ' ')}")
+                if not disassembled:
+                    report.append("    TARGETED DISASSEMBLY: unavailable for this symbol; inspect address/size and relocation records above.")
+
 # DTBO overlays: show complete node ancestry and properties around UART,
 # Bluetooth and WCN3990 references. The base-DTB view above is not a substitute
 # for checking overlay fragments that may enable or rewire a controller.
