@@ -30,6 +30,7 @@ report_dir.mkdir(parents=True, exist_ok=True)
 
 report: list[str] = [
     "Samsung SM-X216B Android 16 — RF/CDSP firmware audit",
+    "Extended pass: DSP filesystem and modem FAT-container inspection.",
     f"FUS version: {fus_version}",
     "Scope: read-only analysis of AP, BL and CP components; no flashing or device changes.",
     "Binary firmware files are temporary and are not included in the published artifact.",
