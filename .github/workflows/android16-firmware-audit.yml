@@ -98,6 +98,24 @@ jobs:
             work/components audit-report "$FUS_VERSION"
           cat audit-report/RF_CDSP_AUDIT.txt
 
+      - name: Download KSA and THL CSC packages only
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work/csc/KSA work/csc/THL
+          samloader download --model SM-X216B --region KSA \
+            --version "X216BXXSCEZEB/X216BOJMCEZEB/X216BXXSCEZE1/X216BXXSCEZEB" \
+            --select CSC --out-dir work/csc/KSA --threads 8
+          samloader download --model SM-X216B --region THL \
+            --version "X216BXXSCEZEA/X216BOLMCEZEA/X216BXXSCEZE1/X216BXXSCEZEA" \
+            --select CSC --out-dir work/csc/THL --threads 8
+
+      - name: Compare OJM and OLM CSC for FM-specific files and settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/compare_sm_x216b_csc_fm.py
+
       - name: Publish text-only audit report
         if: always()
         uses: actions/upload-artifact@v4
