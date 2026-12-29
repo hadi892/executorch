@@ -799,7 +799,7 @@ for partition, root in fs_roots:
                 try:
                     start_addr = int(address, 16)
                     byte_size = int(size, 10)
-                    is_32bit = path.read_bytes()[:5] == b"\\x7fELF\\x01"
+                    is_32bit = path.read_bytes()[:5] == b"\x7fELF\x01"
                     is_thumb = is_32bit and bool(start_addr & 1)
                     start_addr &= ~1
                     stop_addr = start_addr + byte_size
@@ -807,7 +807,7 @@ for partition, root in fs_roots:
                     report.append(f"    ADDRESS RANGE ERROR: {type(exc).__name__}: {exc}")
                     start_addr = stop_addr = 0
                     is_thumb = False
-                is_64bit = path.read_bytes()[:5] == b"\\x7fELF\\x02"
+                is_64bit = path.read_bytes()[:5] == b"\x7fELF\x02"
                 tools_to_try = (("aarch64-linux-gnu-objdump", "llvm-objdump", "objdump")
                                 if is_64bit else
                                 ("arm-linux-gnueabi-objdump", "llvm-objdump", "objdump"))
