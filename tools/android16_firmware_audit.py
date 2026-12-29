@@ -767,6 +767,7 @@ target_specs = {
         ("UartController::Init", r"UartController4Init"),
         ("HciUartTransport::OpenUart", r"HciUartTransport8OpenUart"),
         ("HciUartTransport::InitTransport", r"HciUartTransport13InitTransport"),
+        ("HciUartTransport::ConfigUart", r"HciUartTransport10ConfigUart"),
         ("HciUartTransport::Init", r"HciUartTransport4Init"),
     ],
     "FM_IMPL": [
@@ -783,6 +784,28 @@ for partition, root in fs_roots:
         report.append(f"TARGETED ELF: {kind}: {path}")
         syms = subprocess.run(["readelf", "-Ws", str(path)],
                               capture_output=True, text=True, errors="replace").stdout
+        if kind == "BT_QTI_IMPL":
+            # Resolve the literal path loaded by InitTransport at the exact ELF VA.
+            va = 0x2c36f
+            try:
+                ph = subprocess.run(["readelf", "-lW", str(path)], capture_output=True, text=True, errors="replace").stdout
+                resolved = False
+                for pl in ph.splitlines():
+                    m = re.match(r"\\s*LOAD\\s+0x([0-9a-fA-F]+)\\s+0x([0-9a-fA-F]+)\\s+0x([0-9a-fA-F]+)\\s+0x([0-9a-fA-F]+)\\s+0x([0-9a-fA-F]+)", pl)
+                    if not m:
+                        continue
+                    off, vaddr, paddr, filesz, memsz = (int(x, 16) for x in m.groups())
+                    if vaddr <= va < vaddr + filesz:
+                        pos = off + (va - vaddr)
+                        raw = path.read_bytes()[pos:pos+256]
+                        literal = raw.split(b"\\0", 1)[0].decode("utf-8", "backslashreplace")
+                        report.append(f"  INITTRANSPORT_PATH_STRING: VA=0x{va:x}; file_offset=0x{pos:x}; value={literal!r}; raw={raw[:96].hex()}")
+                        resolved = True
+                        break
+                if not resolved:
+                    report.append(f"  INITTRANSPORT_PATH_STRING: VA=0x{va:x} not covered by a file-backed PT_LOAD segment.")
+            except Exception as exc:
+                report.append(f"  INITTRANSPORT_PATH_STRING ERROR: {type(exc).__name__}: {exc}")
         for label, token in target_specs[kind]:
             matches = []
             for line in syms.splitlines():
