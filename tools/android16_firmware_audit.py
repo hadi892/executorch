@@ -328,6 +328,70 @@ for dtbo in dtbo_images:
     except Exception as exc:
         report.append(f"DTBO INSPECTION ERROR: {type(exc).__name__}: {exc}")
 
+
+# Inspect base DTB payloads independently of DTBO overlays. Android vendor_boot
+# commonly carries one or more concatenated flattened device trees; scan the
+# complete image for FDT magic so header-version/layout differences do not hide
+# the payload. Also inspect standalone dtb.img and other extracted DTB containers.
+report.append("")
+report.append("BASE DEVICE TREE INSPECTION: vendor_boot / dtb.img")
+base_candidates = [p for p in normalized if (
+    "vendor_boot" in p.name.lower() or re.search(r"(?:^|__)dtb(?:\\.img)?$", p.name.lower())
+) and p.is_file()]
+if not base_candidates:
+    report.append("BASE DTB: no vendor_boot.img or standalone dtb image was extracted.")
+for base_image in base_candidates:
+    try:
+        data = base_image.read_bytes()
+        report.append(f"BASE CONTAINER: {base_image.name}; size={len(data)} bytes")
+        if data[:8] == b"VNDRBOOT":
+            hv = struct.unpack_from("<I", data, 8)[0] if len(data) >= 12 else -1
+            report.append(f"  VENDOR_BOOT HEADER: version={hv}")
+            if len(data) >= 16:
+                report.append(f"  VENDOR_BOOT PAGE_SIZE: {struct.unpack_from('<I', data, 12)[0]}")
+        offsets = []
+        cursor = 0
+        magic = b"\\xd0\\x0d\\xfe\\xed"
+        while True:
+            off = data.find(magic, cursor)
+            if off < 0:
+                break
+            cursor = off + 4
+            if off + 8 > len(data):
+                continue
+            total = struct.unpack_from(">I", data, off + 4)[0]
+            if 40 <= total <= 64 * 1024 * 1024 and off + total <= len(data):
+                offsets.append((off, total))
+        if not offsets:
+            report.append("  FDT SCAN: no bounded FDT magic/header found.")
+            continue
+        report.append(f"  FDT SCAN: {len(offsets)} bounded DTB payload(s) found.")
+        for idx, (off, size) in enumerate(offsets):
+            blob = data[off:off + size]
+            dtb_path = work / f"{base_image.stem}_base_dtb_{idx}.dtb"
+            dts_path = work / f"{base_image.stem}_base_dtb_{idx}.dts"
+            dtb_path.write_bytes(blob)
+            strings = sorted(set(re.findall(rb"[A-Za-z0-9,._+@/-]{4,}", blob)))
+            terms = re.compile(rb"(fm|radio|iris|tuner|dvb|siano|rtc6226|wcnss|wcn3990|bluetooth|slim|remoteproc|smd|qcom)", re.I)
+            hits = [x.decode("ascii", "replace") for x in strings if terms.search(x)]
+            report.append(f"  BASE_DTB[{idx}]: offset={off}; size={size}; relevant_strings={len(hits)}")
+            report.extend("    STR: " + x[:260] for x in hits[:140])
+            if shutil.which("dtc"):
+                proc = subprocess.run(["dtc", "-I", "dtb", "-O", "dts", "-o", str(dts_path), str(dtb_path)],
+                                      capture_output=True, text=True)
+                report.append(f"    BASE_DTC_DECOMPILE: exit={proc.returncode}")
+                if proc.returncode == 0:
+                    lines = dts_path.read_text(errors="replace").splitlines()
+                    selected = [ln.strip() for ln in lines if re.search(
+                        r"fm|radio|iris|tuner|dvb|siano|rtc6226|wcnss|wcn3990|bluetooth|slim|remoteproc|smd|qcom|gpio|regulator|clock",
+                        ln, re.I)]
+                    report.append(f"    BASE_DTS_RELEVANT_LINES: {len(selected)}")
+                    report.extend("      " + ln[:420] for ln in selected[:260])
+                elif proc.stderr:
+                    report.append("    BASE_DTC_ERROR: " + proc.stderr[:1600].replace("\\n", " "))
+    except Exception as exc:
+        report.append(f"BASE DTB INSPECTION ERROR: {type(exc).__name__}: {exc}")
+
 # Search extracted filesystem trees for tuner, modem, RF, FM and CDSP evidence.
 keywords = re.compile(
     r"\b(dvb(?:[-_ ]?[ths][0-9x]*)?|siano|rtc6226|bt_fm_slim|fm_dl|fmradio|"
