@@ -324,7 +324,7 @@ for dtbo in dtbo_images:
                     report.append(f"    DTS_RELEVANT_LINES: {len(selected)}")
                     report.extend("      " + ln[:400] for ln in selected[:160])
                 elif proc.stderr:
-                    report.append("    DTC_ERROR: " + proc.stderr[:1200].replace("\\n", " "))
+                    report.append("    DTC_ERROR: " + proc.stderr[:1200].replace("\n", " "))
     except Exception as exc:
         report.append(f"DTBO INSPECTION ERROR: {type(exc).__name__}: {exc}")
 
@@ -336,7 +336,7 @@ for dtbo in dtbo_images:
 report.append("")
 report.append("BASE DEVICE TREE INSPECTION: vendor_boot / dtb.img")
 base_candidates = [p for p in normalized if (
-    "vendor_boot" in p.name.lower() or re.search(r"(?:^|__)dtb(?:\\.img)?$", p.name.lower())
+    "vendor_boot" in p.name.lower() or re.search(r"(?:^|__)dtb(?:\.img)?$", p.name.lower())
 ) and p.is_file()]
 if not base_candidates:
     report.append("BASE DTB: no vendor_boot.img or standalone dtb image was extracted.")
@@ -351,7 +351,7 @@ for base_image in base_candidates:
                 report.append(f"  VENDOR_BOOT PAGE_SIZE: {struct.unpack_from('<I', data, 12)[0]}")
         offsets = []
         cursor = 0
-        magic = b"\\xd0\\x0d\\xfe\\xed"
+        magic = bytes.fromhex("d00dfeed")
         while True:
             off = data.find(magic, cursor)
             if off < 0:
