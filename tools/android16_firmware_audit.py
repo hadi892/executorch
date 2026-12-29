@@ -235,7 +235,7 @@ name_keywords = re.compile(
     r"modules\.load|modules\.dep)",
     re.I,
 )
-text_suffixes = {".rc", ".xml", ".conf", ".prop", ".te", ".cil", ".txt", ".json", ".ini", ".mk"}
+text_suffixes = {".rc", ".sh", ".xml", ".conf", ".prop", ".te", ".cil", ".txt", ".json", ".ini", ".mk"}
 file_count = 0
 for partition, root in fs_roots:
     report.append("")
@@ -300,5 +300,70 @@ report.append(f"  Text files with RF/CDSP keyword hits: {file_count}")
 report.append(f"  CDSP/FastRPC-related evidence present in report: {'yes' if re.search(r'cdsprpc|fastrpc|adsprpc|cdsp', all_text, re.I) else 'no'}")
 report.append(f"  DVB/FM/tuner-specific evidence present in report: {'yes' if re.search(r'dvb|siano|rtc6226|bt_fm_slim|fm_dl|tuner|IFmHci', all_text, re.I) else 'no'}")
 report.append("  A software CDSP transport or DSP skeleton is not, by itself, evidence of an RF/IQ acquisition path.")
+
+
+# Deep-dive: preserve exact FM startup, device-node policy, SELinux rules and HIDL command surface.
+report.append("")
+report.append("DEEP DIVE: FM STARTUP / DEVICE NODES / SELINUX / IFmHci")
+important_names = re.compile(
+    r"(init\.qti\.fm\.sh|init\.qti\.fm\.rc|ueventd\.rc|vendor_sepolicy|"
+    r"plat_sepolicy|sepolicy\.cil|file_contexts|vendor\.qti\.hardware\.fm|"
+    r"ftm_fm_lib|libfmpal|bt_fm_slim)",
+    re.I,
+)
+policy_terms = re.compile(
+    r"(fm|radio|bt_fm|slim|fastrpc|adsprpc|cdsprpc|hwbinder|hwservice|"
+    r"device|dev_type|chr_file|allow |neverallow|type_transition|"
+    r"vendor_qti|hal_fm)",
+    re.I,
+)
+fm_binary_terms = re.compile(
+    r"(HCI_FM|FM_|/dev/|slim|radio|transport|recv|transmit|tune|seek|"
+    r"rds|audio|ioctl|open\\(|read\\(|write\\(|socket|helium)",
+    re.I,
+)
+for partition, root in fs_roots:
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        low = rel.lower()
+        # Full source text for the FM init path and ueventd declarations.
+        if low.endswith(("init.qti.fm.sh", "init.qti.fm.rc")) or low.endswith("ueventd.rc"):
+            try:
+                content = path.read_text(encoding="utf-8", errors="ignore")
+                report.append(f"  FULL CONFIG: {partition}/{rel}")
+                report.extend(f"    {i}: {line[:500]}" for i, line in enumerate(content.splitlines(), 1))
+            except Exception as exc:
+                report.append(f"  CONFIG READ ERROR: {partition}/{rel}: {exc}")
+        # Relevant SELinux policy declarations and file labels.
+        if ("/selinux/" in ("/" + low) or low.endswith((".cil", ".te"))) and path.stat().st_size <= 12_000_000:
+            try:
+                content = path.read_text(encoding="utf-8", errors="ignore")
+                hits = [(i, line.strip()) for i, line in enumerate(content.splitlines(), 1)
+                        if policy_terms.search(line)]
+                if hits:
+                    report.append(f"  SELINUX POLICY: {partition}/{rel}")
+                    report.extend(f"    L{i}: {line[:600]}" for i, line in hits[:500])
+            except Exception:
+                pass
+        # Exact exported/dynamic symbols and FM command strings from the relevant ELF files.
+        if path.suffix.lower() == ".so" and re.search(
+            r"(vendor\.qti\.hardware\.fm|ftm_fm_lib|libfmpal)", path.name, re.I
+        ):
+            report.append(f"  FM ELF ANALYSIS: {partition}/{rel}")
+            if shutil.which("readelf"):
+                out = subprocess.run(["readelf", "-Ws", str(path)], capture_output=True, text=True).stdout
+                syms = [line.strip() for line in out.splitlines()
+                        if re.search(r"(IFmHci|fm_|hci|radio|tune|seek|recv|send|callback)", line, re.I)]
+                report.extend(f"    ELF-SYM: {line[:400]}" for line in syms[:300])
+                dyn = subprocess.run(["readelf", "-d", str(path)], capture_output=True, text=True).stdout
+                needed = [line.strip() for line in dyn.splitlines() if "NEEDED" in line]
+                report.extend(f"    ELF-NEEDED: {line[:300]}" for line in needed[:100])
+            if shutil.which("strings"):
+                out = subprocess.run(["strings", "-a", "-n", "4", str(path)],
+                                     capture_output=True, text=True).stdout
+                hits = [line.strip() for line in out.splitlines() if fm_binary_terms.search(line)]
+                report.extend(f"    FM-STR: {line[:400]}" for line in hits[:500])
 
 (report_dir / "RF_CDSP_AUDIT.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
