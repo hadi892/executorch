@@ -292,13 +292,13 @@ for dtbo in dtbo_images:
         data = dtbo.read_bytes()
         if len(data) < 32:
             raise ValueError("image shorter than DT table header")
-        magic, total, hsize, esize, count, entries_off, page_size, version = struct.unpack_from("<8I", data, 0)
+        magic, total, hsize, esize, count, entries_off, page_size, version = struct.unpack_from(">8I", data, 0)
         report.append(f"DTBO: {dtbo.name}; magic=0x{magic:08x}; total={total}; header={hsize}; entry_size={esize}; entries={count}; entries_offset={entries_off}; page_size={page_size}; version={version}")
         if magic != 0xD7B7AB1E or hsize < 32 or esize < 32 or count > 512 or entries_off + esize * count > len(data):
             raise ValueError("invalid DT table header or entry bounds")
         for idx in range(count):
             off = entries_off + idx * esize
-            vals = struct.unpack_from("<8I", data, off)
+            vals = struct.unpack_from(">8I", data, off)
             dt_size, dt_off, dt_id, dt_rev, c0, c1, c2, c3 = vals
             if dt_size <= 0 or dt_off + dt_size > len(data):
                 report.append(f"  ENTRY[{idx}]: invalid bounds size={dt_size} offset={dt_off}")
@@ -323,6 +323,18 @@ for dtbo in dtbo_images:
                     selected = [ln.strip() for ln in lines if re.search(r"fm|radio|iris|tuner|dvb|siano|rtc6226|wcnss|wcn3990|bluetooth|slim", ln, re.I)]
                     report.append(f"    DTS_RELEVANT_LINES: {len(selected)}")
                     report.extend("      " + ln[:400] for ln in selected[:160])
+                    # Resolve the full node path for each RF/audio-related property.
+                    node_stack = []
+                    for line_no, line in enumerate(lines):
+                        stripped = line.strip()
+                        if stripped.endswith("{"):
+                            node_stack.append(stripped[:-1].strip())
+                        if re.search(r"qcom,wcn-btfm|radio|iris|tuner|dvb|siano|rtc6226|wcn3990", stripped, re.I):
+                            report.append(f"    DTS_NODE_PATH line={line_no+1}: /{'/'.join(node_stack)}")
+                            lo, hi = max(0, line_no-5), min(len(lines), line_no+6)
+                            report.extend(f"      CONTEXT[{n+1}]: {lines[n].strip()[:400]}" for n in range(lo, hi))
+                        if stripped == "};" and node_stack:
+                            node_stack.pop()
                 elif proc.stderr:
                     report.append("    DTC_ERROR: " + proc.stderr[:1200].replace("\n", " "))
     except Exception as exc:
