@@ -292,13 +292,13 @@ for dtbo in dtbo_images:
         data = dtbo.read_bytes()
         if len(data) < 32:
             raise ValueError("image shorter than DT table header")
-        magic, total, hsize, esize, count, entries_off, page_size, version = struct.unpack_from("<8I", data, 0)
+        magic, total, hsize, esize, count, entries_off, page_size, version = struct.unpack_from(">8I", data, 0)
         report.append(f"DTBO: {dtbo.name}; magic=0x{magic:08x}; total={total}; header={hsize}; entry_size={esize}; entries={count}; entries_offset={entries_off}; page_size={page_size}; version={version}")
         if magic != 0xD7B7AB1E or hsize < 32 or esize < 32 or count > 512 or entries_off + esize * count > len(data):
             raise ValueError("invalid DT table header or entry bounds")
         for idx in range(count):
             off = entries_off + idx * esize
-            vals = struct.unpack_from("<8I", data, off)
+            vals = struct.unpack_from(">8I", data, off)
             dt_size, dt_off, dt_id, dt_rev, c0, c1, c2, c3 = vals
             if dt_size <= 0 or dt_off + dt_size > len(data):
                 report.append(f"  ENTRY[{idx}]: invalid bounds size={dt_size} offset={dt_off}")
