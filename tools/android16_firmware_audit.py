@@ -783,7 +783,7 @@ for partition, root in fs_roots:
             matches = []
             for line in syms.splitlines():
                 fields = line.split()
-                if len(fields) < 8 or not re.search(r"\\bFUNC\\b", line):
+                if len(fields) < 8 or not re.search(r"\bFUNC\b", line):
                     continue
                 if fields[6] == "UND" or not re.search(token, fields[-1]):
                     continue
