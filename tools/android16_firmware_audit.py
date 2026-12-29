@@ -803,9 +803,37 @@ for partition, root in fs_roots:
                         resolved = True
                         break
                 if not resolved:
-                    report.append(f"  INITTRANSPORT_PATH_STRING: VA=0x{va:x} not covered by a file-backed PT_LOAD segment.")
+                    # Fallback: GNU objdump resolves section-backed virtual addresses
+                    # even when readelf's PT_LOAD textual layout differs by binutils version.
+                    for objtool in ("aarch64-linux-gnu-objdump", "objdump"):
+                        if not shutil.which(objtool):
+                            continue
+                        dump = subprocess.run([objtool, "-s", f"--start-address=0x{va:x}",
+                                                f"--stop-address=0x{va+96:x}", str(path)],
+                                               capture_output=True, text=True, errors="replace")
+                        report.append(f"  INITTRANSPORT_PATH_OBJDUMP ({objtool}):")
+                        report.extend("    " + ln[:400] for ln in dump.stdout.splitlines()[:30])
+                        if dump.stdout and re.search(r"^\\s*[0-9a-f]+\\s", dump.stdout, re.M):
+                            break
+                    report.append(f"  INITTRANSPORT_PATH_STRING: VA=0x{va:x}; PT_LOAD parser did not resolve; see raw section dump above.")
             except Exception as exc:
                 report.append(f"  INITTRANSPORT_PATH_STRING ERROR: {type(exc).__name__}: {exc}")
+        if kind == "BT_QTI_IMPL":
+            # The 64-bit DataHandler::Init symbol is a 4-byte thunk to 0x4bd94.
+            # Dump the thunk destination and the baud lookup tables used by ConfigUart.
+            for addr, length, label in ((0x4bd94, 0x180, "DATAHANDLER_INIT_THUNK_DESTINATION"),
+                                        (0x318fc, 0x5c, "CONFIGUART_BAUD_TABLE_A"),
+                                        (0x31958, 0x5c, "CONFIGUART_BAUD_TABLE_B")):
+                for objtool in ("aarch64-linux-gnu-objdump", "objdump"):
+                    if not shutil.which(objtool):
+                        continue
+                    dump = subprocess.run([objtool, "-drwC", f"--start-address=0x{addr:x}",
+                                           f"--stop-address=0x{addr+length:x}", str(path)],
+                                          capture_output=True, text=True, errors="replace")
+                    if dump.stdout:
+                        report.append(f"  {label}: VA=0x{addr:x}; tool={objtool}")
+                        report.extend("    " + ln[:500] for ln in dump.stdout.splitlines()[:100])
+                        break
         for label, token in target_specs[kind]:
             matches = []
             for line in syms.splitlines():
