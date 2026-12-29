@@ -366,4 +366,128 @@ for partition, root in fs_roots:
                 hits = [line.strip() for line in out.splitlines() if fm_binary_terms.search(line)]
                 report.extend(f"    FM-STR: {line[:400]}" for line in hits[:500])
 
+
+
+# Exact target-binary analysis: bt_fm_slim.ko from the Android 16 vendor_dlkm image.
+# This is performed on the extracted proprietary module in the ephemeral runner;
+# only textual metadata, hashes and selected disassembly are published.
+report.append("")
+report.append("EXACT TARGET MODULE ANALYSIS: vendor_dlkm/lib/modules/bt_fm_slim.ko")
+bt_modules = []
+for partition, root in fs_roots:
+    if partition != "vendor_dlkm":
+        continue
+    for candidate in root.rglob("bt_fm_slim.ko"):
+        if candidate.is_file():
+            bt_modules.append(candidate)
+
+if not bt_modules:
+    report.append("RESULT: exact bt_fm_slim.ko was not found in the extracted vendor_dlkm filesystem.")
+    report.append("Check the partition extraction and tar member inventory; no substitute public module was analyzed.")
+else:
+    for module_index, module in enumerate(bt_modules, 1):
+        digest = hashlib.sha256(module.read_bytes()).hexdigest()
+        report.append(f"MODULE[{module_index}]: {module.relative_to(module.parents[4]) if len(module.parents) > 4 else module}")
+        report.append(f"  SIZE: {module.stat().st_size} bytes")
+        report.append(f"  SHA256: {digest}")
+        report.append(f"  FILE: {subprocess.run(['file', '-b', str(module)], capture_output=True, text=True).stdout.strip()}")
+
+        def module_tool(label: str, argv: list[str], limit: int = 30000) -> str:
+            if not shutil.which(argv[0]):
+                report.append(f"  {label}: TOOL UNAVAILABLE ({argv[0]})")
+                return ""
+            proc = subprocess.run(argv, capture_output=True, text=True, errors="replace")
+            output = (proc.stdout or "") + (("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
+            report.append(f"  {label}: exit={proc.returncode}")
+            if output:
+                lines = output.splitlines()
+                report.extend("    " + line[:500] for line in lines[:limit])
+                if len(lines) > limit:
+                    report.append(f"    ... truncated {len(lines) - limit} lines")
+            return proc.stdout or ""
+
+        # ELF identity, section layout, complete symbol table and relocation references.
+        module_tool("ELF HEADER", ["readelf", "-hW", str(module)], 100)
+        module_tool("ELF SECTIONS", ["readelf", "-SW", str(module)], 250)
+        sym_text = module_tool("ELF SYMBOL TABLE (defined exports + undefined imports)",
+                               ["readelf", "-Ws", str(module)], 1200)
+        module_tool("ELF RELOCATIONS (SlimBus/ASoC/qDSP call sites)",
+                    ["readelf", "-rW", str(module)], 1600)
+
+        # A compact classification is easier to audit than relying on symbol names alone.
+        symbol_lines = [ln.strip() for ln in sym_text.splitlines()
+                        if re.search(r"\b(FUNC|OBJECT)\b", ln)]
+        defined = [ln for ln in symbol_lines if re.search(r"\bGLOBAL\b|\bWEAK\b", ln) and not re.search(r"\bUND\b", ln)]
+        undefined = [ln for ln in symbol_lines if re.search(r"\bUND\b", ln)]
+        report.append(f"  SYMBOL COUNTS: function/object={len(symbol_lines)}; defined global/weak={len(defined)}; undefined imports={len(undefined)}")
+        report.append("  DEFINED GLOBAL/WEAK SYMBOLS:")
+        report.extend("    " + ln[:500] for ln in defined[:500])
+        report.append("  UNDEFINED IMPORTS:")
+        report.extend("    " + ln[:500] for ln in undefined[:500])
+
+        # Demangled disassembly: focus on the requested methods and all likely data-path hooks.
+        disasm = ""
+        for tool_name in ("llvm-objdump", "aarch64-linux-gnu-objdump", "objdump"):
+            if shutil.which(tool_name):
+                proc = subprocess.run([tool_name, "-drwC", str(module)],
+                                      capture_output=True, text=True, errors="replace")
+                if proc.stdout:
+                    disasm = proc.stdout
+                    report.append(f"  DISASSEMBLER: {tool_name}; exit={proc.returncode}")
+                    break
+        if not disasm:
+            report.append("  DISASSEMBLY: unavailable (no compatible objdump output).")
+        else:
+            dis_lines = disasm.splitlines()
+            focus = re.compile(
+                r"<[^>]*(?:btfm_slim_ioctl|btfm_slim_dai_prepare|btfm_slim_enable_ch|"
+                r"btfm_slim_dai_startup|btfm_slim_hw_init|btfm_slim_read|btfm_slim_write|"
+                r"btfm_slim_dai_shutdown|btfm_slim_dai_hw_params)[^>]*>:",
+                re.I,
+            )
+            starts = [i for i, line in enumerate(dis_lines) if focus.search(line)]
+            if starts:
+                report.append("  FOCUSED FUNCTION DISASSEMBLY:")
+                for pos, start in enumerate(starts):
+                    end = starts[pos + 1] if pos + 1 < len(starts) else min(len(dis_lines), start + 220)
+                    # Keep each requested function bounded, but include relocations and call targets.
+                    chunk = dis_lines[start:min(end, start + 220)]
+                    report.append("    --- " + dis_lines[start].strip() + " ---")
+                    report.extend("    " + line[:500] for line in chunk[:220])
+            else:
+                report.append("  FOCUSED FUNCTION DISASSEMBLY: named functions not present in disassembler labels (possibly stripped/inlined).")
+                interesting = re.compile(r"btfm_slim|slim.*(read|write|xfer|port|channel)|"
+                                          r"(read|write|xfer|port|channel).*slim|"
+                                          r"snd_soc|snd_pcm|dma|q6|dsp|qcom", re.I)
+                hits = [ln for ln in dis_lines if interesting.search(ln)]
+                report.extend("    " + ln[:500] for ln in hits[:500])
+
+        # Detect callback tables and byte-stream operations using symbols, relocations and strings.
+        str_text = module_tool("RELEVANT STRINGS",
+                               ["strings", "-a", "-n", "4", str(module)], 6000)
+        relevant_strings = [ln.strip() for ln in str_text.splitlines()
+                            if re.search(r"(read|write|mmap|ioctl|slim|slimbus|pcm|capture|"
+                                         r"q6|qdsp|dsp|audio|channel|port|btfm|FM)", ln, re.I)]
+        report.append("  DATA-PATH STRING HITS:")
+        report.extend("    " + ln[:400] for ln in relevant_strings[:400])
+
+        # If module metadata is available alongside the .ko, capture dependency/alias/load clues.
+        for meta_name in ("modules.dep", "modules.alias", "modules.load", "modules.softdep"):
+            for meta in module.parents[0].rglob(meta_name):
+                try:
+                    lines = meta.read_text(encoding="utf-8", errors="ignore").splitlines()
+                    hits = [ln.strip() for ln in lines if "bt_fm_slim" in ln]
+                    if hits:
+                        report.append(f"  MODULE METADATA {meta_name}:")
+                        report.extend("    " + ln[:500] for ln in hits[:100])
+                except Exception:
+                    pass
+
+        # Explicitly avoid claiming raw-IQ based on PCM capture or a control-only character device.
+        report.append("  ANALYSIS NOTES:")
+        report.append("    readelf's defined/undefined symbols and relocation table identify the module's link-time interface.")
+        report.append("    ASoC DAI/PCM capture and SlimBus channel operations indicate audio transport, not raw RF/IQ.")
+        report.append("    Presence of ioctl alone does not establish a byte-stream interface; read/write/mmap callbacks must be proven from the exact module's fops or disassembly.")
+        report.append("    If symbols are stripped or relocations do not expose callback tables, callback classification remains unresolved rather than inferred from a different kernel build.")
+
 (report_dir / "RF_CDSP_AUDIT.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
