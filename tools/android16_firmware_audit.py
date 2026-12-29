@@ -167,6 +167,52 @@ for image_path in normalized:
     except Exception as exc:
         report.append(f"  FILESYSTEM extraction error: {type(exc).__name__}: {exc}")
 
+
+# Inspect the standalone DSP firmware filesystem and FAT-based modem containers.
+# Proprietary firmware remains temporary and is never uploaded as an artifact.
+dsp_image = next((p for p in normalized if p.name.lower().endswith("dspso.bin")), None)
+if dsp_image:
+    dsp_dest = work / "fs" / "dspso"
+    dsp_dest.mkdir(parents=True, exist_ok=True)
+    info = subprocess.run(["file", "-b", str(dsp_image)], capture_output=True, text=True).stdout.strip()
+    report.append("")
+    report.append(f"DSP FIRMWARE IMAGE: {dsp_image.name} ({dsp_image.stat().st_size} bytes)")
+    report.append(f"  FORMAT: {info}")
+    report.append(f"  SHA256: {hashlib.sha256(dsp_image.read_bytes()).hexdigest()}")
+    try:
+        if "ext4" in info.lower():
+            subprocess.run(["debugfs", "-R", f"rdump / {dsp_dest}", str(dsp_image)],
+                           check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            fs_roots.append(("dspso", dsp_dest))
+            report.append(f"  READ-ONLY EXTRACTION OK: {dsp_dest.relative_to(work)}")
+        else:
+            report.append("  DSP image is not identified as ext4; filesystem extraction skipped.")
+    except Exception as exc:
+        report.append(f"  DSP filesystem extraction error: {type(exc).__name__}: {exc}")
+
+for fat_image in [p for p in normalized if p.name.lower().endswith(("non-hlos.bin", "modem.bin"))]:
+    info = subprocess.run(["file", "-b", str(fat_image)], capture_output=True, text=True).stdout.strip()
+    report.append("")
+    report.append(f"MODEM CONTAINER: {fat_image.name} ({fat_image.stat().st_size} bytes)")
+    report.append(f"  FORMAT: {info}")
+    report.append(f"  SHA256: {hashlib.sha256(fat_image.read_bytes()).hexdigest()}")
+    if "FAT" not in info.upper() or not shutil.which("mdir") or not shutil.which("mcopy"):
+        report.append("  FAT tools unavailable or format not recognized; extraction skipped.")
+        continue
+    dest = work / "fs" / fat_image.stem
+    dest.mkdir(parents=True, exist_ok=True)
+    try:
+        listing = subprocess.run(["mdir", "-i", str(fat_image), "::/"],
+                                 check=True, capture_output=True, text=True).stdout
+        report.append("  ROOT DIRECTORY:")
+        report.extend("    " + line[:240] for line in listing.splitlines()[:100])
+        subprocess.run(["mcopy", "-s", "-i", str(fat_image), "::/*", str(dest) + "/"],
+                       check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        fs_roots.append((fat_image.stem, dest))
+        report.append(f"  READ-ONLY EXTRACTION OK: {dest.relative_to(work)}")
+    except Exception as exc:
+        report.append(f"  FAT extraction error: {type(exc).__name__}: {exc}")
+
 report.append("")
 report.append("PARTITION IMAGE INVENTORY")
 for p in sorted(set(normalized)):
@@ -216,12 +262,12 @@ for partition, root in fs_roots:
                 for n, line in matched:
                     report.append(f"    L{n}: {line}")
         # Analyze only explicitly relevant binaries; do not dump arbitrary blobs.
-        if path.suffix.lower() in {".so", ".ko", ".mbn", ".mdt", ".elf"} and name_keywords.search(path.name):
+        if path.suffix.lower() in {".so", ".ko", ".mbn", ".mdt", ".elf", ".bin"} and (name_keywords.search(path.name) or partition in {"dspso", "bl__non-hlos", "cp__modem"}):
             report.append(f"  BINARY: {partition}/{rel} ({path.stat().st_size} bytes)")
             report.append(f"    SHA256: {hashlib.sha256(path.read_bytes()).hexdigest()}")
             if shutil.which("strings"):
                 try:
-                    out = subprocess.run(["strings", "-a", str(path)], capture_output=True, text=True).stdout
+                    out = subprocess.run(["strings", "-a", "-n", "6", str(path)], capture_output=True, text=True).stdout
                     matched = [ln.strip()[:240] for ln in out.splitlines() if keywords.search(ln)]
                     for line in matched[:35]:
                         report.append(f"    STR: {line}")
