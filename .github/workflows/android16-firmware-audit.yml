@@ -1,0 +1,107 @@
+name: Android 16 firmware RF-CDSP audit
+
+on:
+  push:
+    branches:
+      - android16-firmware-audit
+    paths:
+      - ".github/workflows/android16-firmware-audit.yml"
+      - "tools/android16_firmware_audit.py"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Fetch and inspect exact SM-X216B KSA firmware
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout audit branch
+        uses: actions/checkout@v4
+
+      - name: Download current Samsung FUS client
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 4 --retry-all-errors \
+            https://github.com/topjohnwu/samloader-rs/releases/download/3.0.0/samloader-v3.0.0-linux-x86_64.zip \
+            -o /tmp/samloader.zip
+          mkdir -p /tmp/samloader
+          unzip -q /tmp/samloader.zip -d /tmp/samloader
+          SAMLOADER="$(find /tmp/samloader -type f -name samloader -perm -u+x | head -n1)"
+          test -n "$SAMLOADER"
+          install "$SAMLOADER" /usr/local/bin/samloader
+          samloader --version
+
+      - name: Resolve the exact historical KSA release
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p audit-report work/components
+          samloader check-update --model SM-X216B --region KSA --all 2>&1 | tee audit-report/fus-version-history.txt
+          VERSION="$(python3 - <<'PY'
+          from pathlib import Path
+          lines = Path("audit-report/fus-version-history.txt").read_text(errors="replace").splitlines()
+          matches = [line.strip() for line in lines if line.strip().startswith("X216BXXSCEZEB/")]
+          if not matches:
+              raise SystemExit("Exact X216BXXSCEZEB build is not present in the KSA FUS history response.")
+          print(matches[0])
+          PY
+          )"
+          echo "FUS_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Resolved FUS version: $VERSION"
+
+      - name: Install read-only image inspection tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            lz4 erofs-utils e2fsprogs android-sdk-libsparse-utils \
+            binutils file git clang llvm zlib1g-dev libssl-dev
+
+      - name: Build AOSP logical-partition unpacker
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init /tmp/lpunpack-src
+          git -C /tmp/lpunpack-src remote add origin https://github.com/LonelyFool/lpunpack_and_lpmake.git
+          git -C /tmp/lpunpack-src fetch --depth 1 origin 7ec860cfa95ed83dec579ab0459aad1c35ad48e4
+          git -C /tmp/lpunpack-src checkout --detach FETCH_HEAD
+          cd /tmp/lpunpack-src
+          bash ./make.sh
+          test -x /tmp/lpunpack-src/bin/lpunpack
+          echo "/tmp/lpunpack-src/bin" >> "$GITHUB_PATH"
+
+      - name: Download only BL, AP and CP from Samsung FUS
+        shell: bash
+        run: |
+          set -euo pipefail
+          samloader download \
+            --model SM-X216B \
+            --region KSA \
+            --version "$FUS_VERSION" \
+            --select BL,AP,CP \
+            --out-dir work/components \
+            --threads 8
+
+      - name: Inventory partitions and inspect extracted vendor firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/android16_firmware_audit.py \
+            work/components audit-report "$FUS_VERSION"
+          cat audit-report/RF_CDSP_AUDIT.txt
+
+      - name: Publish text-only audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm-x216b-android16-rf-cdsp-audit
+          path: |
+            audit-report/*.txt
+            audit-report/*.tsv
+          if-no-files-found: warn
+          retention-days: 14
