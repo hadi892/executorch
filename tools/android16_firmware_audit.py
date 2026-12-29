@@ -684,4 +684,127 @@ else:
         report.append("    Presence of ioctl alone does not establish a byte-stream interface; read/write/mmap callbacks must be proven from the exact module's fops or disassembly.")
         report.append("    If symbols are stripped or relocations do not expose callback tables, callback classification remains unresolved rather than inferred from a different kernel build.")
 
+
+
+# Exact FM-to-Bluetooth transport audit: inspect the target QTI Bluetooth HAL,
+# FM HAL implementation, their dynamic link interface, and overlay UART wiring.
+report.append("")
+report.append("DEEP DIVE: EXACT QTI BLUETOOTH HAL / FM HAL DATAHANDLER / DTBO UART BINDING")
+bt_impl_names = re.compile(r"android\.hardware\.bluetooth@1\.0-impl-qti\.so$", re.I)
+fm_impl_names = re.compile(r"vendor\.qti\.hardware\.fm@1\.0-impl\.so$", re.I)
+target_elfs = []
+for partition, root in fs_roots:
+    for path in sorted(root.rglob("*.so")):
+        if bt_impl_names.search(path.name) or fm_impl_names.search(path.name):
+            target_elfs.append((partition, path, "BT_QTI_IMPL" if bt_impl_names.search(path.name) else "FM_IMPL"))
+
+for partition, path, kind in target_elfs:
+    report.append(f"TARGET ELF: {kind}: {partition}/{path.relative_to(next(root for part, root in fs_roots if part == partition))}")
+    report.append(f"  SIZE: {path.stat().st_size}; SHA256: {hashlib.sha256(path.read_bytes()).hexdigest()}")
+    if shutil.which("readelf"):
+        dyn = subprocess.run(["readelf", "-dW", str(path)], capture_output=True, text=True).stdout
+        report.append("  DYNAMIC NEEDED:")
+        report.extend("    " + ln.strip()[:400] for ln in dyn.splitlines() if "NEEDED" in ln)
+        syms = subprocess.run(["readelf", "-Ws", str(path)], capture_output=True, text=True).stdout
+        selected_syms = [ln.strip() for ln in syms.splitlines()
+                         if re.search(r"(DataHandler|FmHci|sendData|SendData|Init|Open|IBluetoothHci|IFmHci|BluetoothHci|hci)", ln, re.I)]
+        report.append(f"  SELECTED ELF SYMBOLS: {len(selected_syms)}")
+        report.extend("    " + ln[:500] for ln in selected_syms[:300])
+        relocs = subprocess.run(["readelf", "-rW", str(path)], capture_output=True, text=True).stdout
+        selected_relocs = [ln.strip() for ln in relocs.splitlines()
+                           if re.search(r"(DataHandler|sendData|SendData|FmHci|BluetoothHci|hci)", ln, re.I)]
+        report.append(f"  SELECTED RELOCATIONS: {len(selected_relocs)}")
+        report.extend("    " + ln[:500] for ln in selected_relocs[:300])
+        if shutil.which("c++filt"):
+            demangled = subprocess.run(["c++filt"], input="\n".join(selected_syms),
+                                       capture_output=True, text=True).stdout
+            report.append("  DEMANGLED SELECTED SYMBOLS:")
+            report.extend("    " + ln[:500] for ln in demangled.splitlines()[:300])
+    if shutil.which("strings"):
+        st = subprocess.run(["strings", "-a", "-n", "4", str(path)],
+                            capture_output=True, text=True).stdout
+        hits = [ln.strip() for ln in st.splitlines()
+                if re.search(r"(DataHandler|sendData|SendData|FmHci|IBluetoothHci|IFmHci|"
+                             r"(/dev/tty|/dev/uart|hci_uart|bt_vendor|libbt-hci|"
+                             r"UART|SMD|FM command|FM_Tx|HCI)", ln, re.I)]
+        report.append(f"  TRANSPORT STRINGS: {len(hits)}")
+        report.extend("    " + ln[:500] for ln in hits[:500])
+    # Function-level disassembly: call targets and relocations reveal whether the
+    # FM-facing DataHandler path opens an independent transport or delegates to BT HAL.
+    disasm = ""
+    for tool_name in ("llvm-objdump", "aarch64-linux-gnu-objdump", "objdump"):
+        if shutil.which(tool_name):
+            proc = subprocess.run([tool_name, "-drwC", str(path)],
+                                  capture_output=True, text=True, errors="replace")
+            if proc.stdout:
+                disasm = proc.stdout
+                report.append(f"  DISASSEMBLER: {tool_name}; exit={proc.returncode}")
+                break
+    if disasm:
+        lines = disasm.splitlines()
+        focus = re.compile(r"<[^>]*(DataHandler|sendData|SendData|FmHci|BluetoothHci|Open|Init)[^>]*>:", re.I)
+        starts = [i for i, ln in enumerate(lines) if focus.search(ln)]
+        report.append(f"  FOCUSED FUNCTION LABELS: {len(starts)}")
+        for idx, start in enumerate(starts[:35]):
+            end = starts[idx + 1] if idx + 1 < len(starts) else min(len(lines), start + 100)
+            chunk = lines[start:min(end, start + 100)]
+            report.append("    --- " + lines[start].strip()[:300] + " ---")
+            report.extend("    " + ln[:500] for ln in chunk[:100])
+    else:
+        report.append("  DISASSEMBLY: unavailable.")
+
+# DTBO overlays: show complete node ancestry and properties around UART,
+# Bluetooth and WCN3990 references. The base-DTB view above is not a substitute
+# for checking overlay fragments that may enable or rewire a controller.
+report.append("")
+report.append("DTBO FULL NODE CONTEXT: WCN3990 / BLUETOOTH / UART / SERIAL")
+overlay_dts = sorted(work.glob("dtbo_overlay_*.dts"))
+if not overlay_dts:
+    report.append("No decompiled DTBO overlay DTS files were produced.")
+for dts in overlay_dts:
+    lines = dts.read_text(errors="replace").splitlines()
+    report.append(f"OVERLAY DTS: {dts.name}; lines={len(lines)}")
+    stack = []
+    matched_nodes = 0
+    for line_no, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.endswith("{"):
+            stack.append(stripped[:-1].strip())
+        if re.search(r"(wcn3990|bluetooth|qup_uart|serial@|uart|hci|bt_wcn)", stripped, re.I):
+            matched_nodes += 1
+            if matched_nodes <= 100:
+                report.append(f"  MATCH line={line_no+1} NODE=/{'/'.join(stack)}")
+                lo, hi = max(0, line_no-4), min(len(lines), line_no+18)
+                report.extend(f"    DTS[{n+1}]: {lines[n].strip()[:500]}" for n in range(lo, hi))
+        if stripped == "};" and stack:
+            stack.pop()
+    report.append(f"  MATCHED LINES: {matched_nodes}")
+
+# Service and VINTF registrations: determine whether the FM HIDL endpoint and
+# Bluetooth HAL are configured as distinct services and how startup is ordered.
+report.append("")
+report.append("FM / BLUETOOTH SERVICE REGISTRATION AND STARTUP")
+service_re = re.compile(r"(android\.hardware\.bluetooth|vendor\.qti\.hardware\.fm|IFmHci|fm_dl|fm_qsoc_patches)", re.I)
+for partition, root in fs_roots:
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in {".rc", ".xml", ".manifest", ".json", ".prop"}:
+            continue
+        if path.stat().st_size > 4_000_000:
+            continue
+        try:
+            lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except Exception:
+            continue
+        hits = [(i, ln.strip()) for i, ln in enumerate(lines, 1) if service_re.search(ln)]
+        if hits:
+            report.append(f"  SERVICE CONFIG: {partition}/{path.relative_to(root)}")
+            report.extend(f"    L{i}: {ln[:500]}" for i, ln in hits[:100])
+
+# Conclusions are deliberately limited to what static ELF/DT evidence can prove.
+report.append("")
+report.append("STATIC ANALYSIS LIMITS")
+report.append("  A DataHandler symbol/import proves an ELF-level dependency, not that the HCI controller is initialized or that the UART is physically connected.")
+report.append("  A UART alias or enabled UART node does not prove WCN3990 binding; look for the actual Bluetooth child node, serdev relationship, or vendor-specific binding.")
+report.append("  FM can bypass radio_iris_transport only if the FM HAL's DataHandler implementation reaches an operational Bluetooth HCI transport and the controller accepts the FM vendor command set.")
+
 (report_dir / "RF_CDSP_AUDIT.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
