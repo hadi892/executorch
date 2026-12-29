@@ -278,6 +278,55 @@ else:
         except Exception as exc:
             report.append(f"BOOT KERNEL INSPECTION ERROR: {type(exc).__name__}: {exc}")
 
+
+# Decode the exact DTBO table and inspect every overlay for FM/radio/tuner nodes.
+# This is read-only and does not apply or modify any overlay.
+report.append("")
+report.append("EXACT DTBO DEVICE-TREE OVERLAY INSPECTION")
+dtbo_images = [p for p in normalized if "dtbo" in p.name.lower() and p.is_file()]
+if not dtbo_images:
+    report.append("DTBO: no normalized DTBO image found.")
+for dtbo in dtbo_images:
+    try:
+        data = dtbo.read_bytes()
+        if len(data) < 32:
+            raise ValueError("image shorter than DT table header")
+        magic, total, hsize, esize, count, entries_off, page_size, version = struct.unpack_from("<8I", data, 0)
+        report.append(f"DTBO: {dtbo.name}; magic=0x{magic:08x}; total={total}; header={hsize}; entry_size={esize}; entries={count}; entries_offset={entries_off}; page_size={page_size}; version={version}")
+        if magic != 0xD7B7AB1E or hsize < 32 or esize < 32 or count > 512 or entries_off + esize * count > len(data):
+            raise ValueError("invalid DT table header or entry bounds")
+        for idx in range(count):
+            off = entries_off + idx * esize
+            vals = struct.unpack_from("<8I", data, off)
+            dt_size, dt_off, dt_id, dt_rev, c0, c1, c2, c3 = vals
+            if dt_size <= 0 or dt_off + dt_size > len(data):
+                report.append(f"  ENTRY[{idx}]: invalid bounds size={dt_size} offset={dt_off}")
+                continue
+            blob = data[dt_off:dt_off + dt_size]
+            tag_hits = sorted(set(re.findall(
+                rb"[A-Za-z0-9,._+@/-]{4,}", blob
+            )))
+            terms = re.compile(rb"(fm|radio|iris|tuner|dvb|siano|rtc6226|wcnss|wcn3990|bluetooth|slim)", re.I)
+            hits = [x.decode("ascii", "replace") for x in tag_hits if terms.search(x)]
+            report.append(f"  ENTRY[{idx}]: size={dt_size}; offset={dt_off}; id={dt_id}; rev={dt_rev}; custom={[c0,c1,c2,c3]}; relevant_strings={len(hits)}")
+            report.extend("    STR: " + x[:240] for x in hits[:100])
+            if shutil.which("dtc"):
+                blob_path = work / f"dtbo_overlay_{idx}.dtb"
+                dts_path = work / f"dtbo_overlay_{idx}.dts"
+                blob_path.write_bytes(blob)
+                proc = subprocess.run(["dtc", "-I", "dtb", "-O", "dts", "-o", str(dts_path), str(blob_path)],
+                                      capture_output=True, text=True)
+                report.append(f"    DTC_DECOMPILE: exit={proc.returncode}")
+                if proc.returncode == 0:
+                    lines = dts_path.read_text(errors="replace").splitlines()
+                    selected = [ln.strip() for ln in lines if re.search(r"fm|radio|iris|tuner|dvb|siano|rtc6226|wcnss|wcn3990|bluetooth|slim", ln, re.I)]
+                    report.append(f"    DTS_RELEVANT_LINES: {len(selected)}")
+                    report.extend("      " + ln[:400] for ln in selected[:160])
+                elif proc.stderr:
+                    report.append("    DTC_ERROR: " + proc.stderr[:1200].replace("\\n", " "))
+    except Exception as exc:
+        report.append(f"DTBO INSPECTION ERROR: {type(exc).__name__}: {exc}")
+
 # Search extracted filesystem trees for tuner, modem, RF, FM and CDSP evidence.
 keywords = re.compile(
     r"\b(dvb(?:[-_ ]?[ths][0-9x]*)?|siano|rtc6226|bt_fm_slim|fm_dl|fmradio|"
