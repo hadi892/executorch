@@ -59,7 +59,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            lz4 erofs-utils e2fsprogs mtools android-sdk-libsparse-utils device-tree-compiler \\
+            lz4 erofs-utils e2fsprogs mtools android-sdk-libsparse-utils device-tree-compiler \
             binutils file git clang llvm zlib1g-dev libssl-dev
 
       - name: Build AOSP logical-partition unpacker
