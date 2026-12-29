@@ -228,7 +228,7 @@ for p in sorted(set(normalized)):
 # absence from vendor_dlkm/system_dlkm alone is therefore not conclusive.
 report.append("")
 report.append("EXACT BOOT KERNEL FM TRANSPORT INSPECTION")
-boot_images = [p for p in normalized if re.search(r"(?:^|__)boot\\.img$", p.name.lower()) and "vendor_boot" not in p.name.lower() and "init_boot" not in p.name.lower()]
+boot_images = [p for p in normalized if re.search(r"(?:^|__)boot\.img$", p.name.lower()) and "vendor_boot" not in p.name.lower() and "init_boot" not in p.name.lower()]
 if not boot_images:
     report.append("BOOT IMAGE: no standalone boot.img was extracted; built-in transport status remains unresolved.")
 else:
@@ -248,7 +248,7 @@ else:
             kernel_path = work / f"{boot_image.stem}_kernel.bin"
             with boot_image.open("rb") as src, kernel_path.open("wb") as dst:
                 src.seek(page_size)
-                shutil.copyfileobj(src, dst, length=kernel_size)
+                dst.write(src.read(kernel_size))
             report.append(f"BOOT KERNEL: {boot_image.name}; header_version={header_version}; page_size={page_size}; kernel_size={kernel_size}; extracted={kernel_path.name}")
             report.append("  FILE: " + subprocess.run(["file", "-b", str(kernel_path)], capture_output=True, text=True).stdout.strip())
             raw = kernel_path.read_bytes()
