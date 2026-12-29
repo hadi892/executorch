@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import struct
 import sys
 import tarfile
 from pathlib import Path
@@ -265,7 +266,7 @@ else:
                     import gzip
                     config = gzip.decompress(raw[start + 8:end]).decode("utf-8", "replace")
                     report.append("  EMBEDDED KERNEL CONFIG: found")
-                    cfg_hits = [line for line in config.splitlines() if re.search(r"(CONFIG_(MEDIA_RADIO|RADIO_IRIS|RADIO_IRIS_TRANSPORT|BTFM_SLIM|MEDIA_SUPPORT)|# CONFIG_(MEDIA_RADIO|RADIO_IRIS|RADIO_IRIS_TRANSPORT|BTFM_SLIM|MEDIA_SUPPORT))", line)]
+                    cfg_hits = [line for line in config.splitlines() if re.search(r"(CONFIG_(MEDIA_RADIO|VIDEO_V4L2|VIDEO_DEV|RADIO_IRIS|RADIO_IRIS_TRANSPORT|BTFM_SLIM|MEDIA_SUPPORT)|# CONFIG_(MEDIA_RADIO|VIDEO_V4L2|VIDEO_DEV|RADIO_IRIS|RADIO_IRIS_TRANSPORT|BTFM_SLIM|MEDIA_SUPPORT))", line)]
                     report.extend("    CONFIG: " + line for line in cfg_hits[:100])
                 except Exception as exc:
                     report.append(f"  EMBEDDED KERNEL CONFIG: marker found but decompression failed: {exc}")
