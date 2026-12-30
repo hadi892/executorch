@@ -184,5 +184,8 @@ jobs:
           path: |
             audit-report/*.txt
             audit-report/*.tsv
+            audit-report/ghostlock/*.conf
+            audit-report/ghostlock/*.txt
+            audit-report/ghostlock/*.log
           if-no-files-found: warn
           retention-days: 14
