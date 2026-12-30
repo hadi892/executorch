@@ -42,7 +42,7 @@ report: list[str] = [
 name_re = re.compile(
     r"(?:vendor|super|dtbo|boot|init_boot|vendor_boot|vendor_dlkm|odm|odm_dlkm|"
     r"system_dlkm|vbmeta|modem|non-hlos|dsp|cdsp|xbl|abl|tz|hyp|devcfg|"
-    r"radio|rf|firmware)",
+    r"radio|rf|firmware|uefi)",
     re.I,
 )
 ext_re = re.compile(r"\.(?:img|bin|mbn|elf|mdt)(?:\.lz4)?$", re.I)
