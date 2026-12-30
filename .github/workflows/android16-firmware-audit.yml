@@ -131,7 +131,16 @@ jobs:
             exit 0
           fi
           set +e
-          /tmp/GhostLock/build/extract/release/ghostlock-extract "$BOOT_IMAGE" --format conf --out audit-report/ghostlock/SM-X216B-Android16-candidate.conf > audit-report/ghostlock/extractor.log 2>&1
+          # Never let the GitHub runner's own /proc/iomem masquerade as the tablet's
+          # memory map. Use the exact XBL config FDT for kernel_phys_load and
+          # explicitly disable host iomem probing; DRAM base stays null unless
+          # independently supplied from target-specific evidence.
+          XBL_CONFIG="$(find audit-report/working/selected -maxdepth 1 -type f -name 'bl__xbl_config.elf' -print -quit)"
+          if [ -n "$XBL_CONFIG" ]; then
+            /tmp/GhostLock/build/extract/release/ghostlock-extract "$BOOT_IMAGE" --xbl-config "$XBL_CONFIG" --iomem /dev/null --format conf --out audit-report/ghostlock/SM-X216B-Android16-candidate.conf > audit-report/ghostlock/extractor.log 2>&1
+          else
+            /tmp/GhostLock/build/extract/release/ghostlock-extract "$BOOT_IMAGE" --iomem /dev/null --format conf --out audit-report/ghostlock/SM-X216B-Android16-candidate.conf > audit-report/ghostlock/extractor.log 2>&1
+          fi
           rc=$?
           set -e
           cat audit-report/ghostlock/extractor.log
