@@ -201,6 +201,6 @@ jobs:
             audit-report/ghostlock/*.conf
             audit-report/ghostlock/*.txt
             audit-report/ghostlock/*.log
-          audit-report/ghostlock/*.json
+            audit-report/ghostlock/*.json
           if-no-files-found: warn
           retention-days: 14
