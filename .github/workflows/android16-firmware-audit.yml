@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Checkout audit branch
         uses: actions/checkout@v4
+        with:
+          ref: android16-firmware-audit
 
       - name: Download current Samsung FUS client
         shell: bash
