@@ -1,6 +1,7 @@
 name: Android 16 firmware RF-CDSP audit (built-in FM transport)
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - android16-firmware-audit
