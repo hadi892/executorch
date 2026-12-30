@@ -105,6 +105,59 @@ jobs:
             audit-report/working/fs audit-report/FM_TRANSPORT_DEEP_AUDIT.txt
           cat audit-report/FM_TRANSPORT_DEEP_AUDIT.txt
 
+      # Build only the static GhostLock profile extractor. Never run GhostLock or its exploit.
+      - name: Build pinned GhostLock profile extractor
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init /tmp/GhostLock
+          git -C /tmp/GhostLock remote add origin https://github.com/EV-Toolkit/GhostLock.git
+          git -C /tmp/GhostLock fetch --depth 1 origin 67215cfe204940fe71ff67213e76329e1adce7d2
+          git -C /tmp/GhostLock checkout --detach FETCH_HEAD
+          rustup toolchain install 1.97.1 --profile minimal
+          cd /tmp/GhostLock/tools/extract_rs
+          cargo +1.97.1 build --release
+          test -x /tmp/GhostLock/build/extract/release/ghostlock-extract
+
+      - name: Generate unverified candidate profile from exact AP boot.img
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p audit-report/ghostlock
+          BOOT_IMAGE="$(find audit-report/working/selected -maxdepth 1 -type f -name 'ap__boot.img' -print -quit)"
+          if [ -z "$BOOT_IMAGE" ]; then
+            echo "RESULT=NO_BOOT_IMAGE" | tee audit-report/ghostlock/PROFILE_STATUS.txt
+            echo "The AP audit did not produce the expected exact boot.img; no profile was generated." >> audit-report/ghostlock/PROFILE_STATUS.txt
+            exit 0
+          fi
+          set +e
+          /tmp/GhostLock/build/extract/release/ghostlock-extract "$BOOT_IMAGE" --format conf --out audit-report/ghostlock/SM-X216B-Android16-candidate.conf > audit-report/ghostlock/extractor.log 2>&1
+          rc=$?
+          set -e
+          cat audit-report/ghostlock/extractor.log
+          if [ "$rc" -eq 0 ] && [ -s audit-report/ghostlock/SM-X216B-Android16-candidate.conf ]; then
+            {
+              echo "RESULT=CANDIDATE_GENERATED_UNVERIFIED"
+              echo "SOURCE=Samsung SM-X216B KSA AP boot.img from exact FUS build"
+              echo "GHOSTLOCK_COMMIT=67215cfe204940fe71ff67213e76329e1adce7d2"
+              echo "NOTE=Static candidate only; not validated, not a vulnerability verdict, and never executed."
+            } > audit-report/ghostlock/PROFILE_STATUS.txt
+          elif [ "$rc" -eq 6 ]; then
+            {
+              echo "RESULT=PRECHECK_REJECTED_KERNEL"
+              echo "The extractor's remove_waiter() preflight rejected this kernel (exit 6). No candidate profile is usable."
+              echo "This is not a request to run or bypass the exploit."
+            } > audit-report/ghostlock/PROFILE_STATUS.txt
+            rm -f audit-report/ghostlock/SM-X216B-Android16-candidate.conf
+          else
+            {
+              echo "RESULT=EXTRACTION_FAILED"
+              echo "EXIT_CODE=$rc"
+              echo "No candidate profile was accepted."
+            } > audit-report/ghostlock/PROFILE_STATUS.txt
+            rm -f audit-report/ghostlock/SM-X216B-Android16-candidate.conf
+          fi
+
       - name: Download KSA and THL CSC packages only
         shell: bash
         run: |
