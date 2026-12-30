@@ -72,14 +72,17 @@ for dep_path in dep_files:
         lines.append("bt_fm_slim.ko not found under this module root.")
         continue
     lines.append(f"TARGET MODULE: {rel_target}")
+    # Normalize modules.dep paths to basenames: vendor modules.dep uses
+    # /vendor/lib/modules/... while the extracted tree is rooted elsewhere.
     dep_map: dict[str, list[str]] = {}
     for raw in dep_path.read_text(errors="replace").splitlines():
         if ":" not in raw:
             continue
         key, val = raw.split(":", 1)
-        dep_map[key.strip()] = val.strip().split()
+        dep_map[Path(key.strip()).name] = [Path(x).name for x in val.strip().split()]
     closure: set[str] = set()
     def visit(mod: str) -> None:
+        mod = Path(mod).name
         if mod in closure:
             return
         closure.add(mod)
@@ -164,6 +167,27 @@ for elf in elfs:
 for target in wanted:
     matches = [x for x in found if target in x]
     lines.append(f"SYMBOL_STATUS {target}: {'FOUND: ' + '; '.join(matches) if matches else 'not found in selected FM/BT ELF files'}")
+
+# 3b) Resolve useful runtime strings from the selected ELF files. This is
+# especially important for UART device paths and serial configuration clues.
+strings_tool = shutil.which("strings")
+if strings_tool:
+    string_pattern = re.compile(
+        r"(/dev/[A-Za-z0-9_./-]+|tty[A-Za-z0-9_.-]+|"
+        r"baud|UART|userial|rfkill|HCI|WCN|FM|SMD|iris)",
+        re.I,
+    )
+    for elf in elfs:
+        if not any(token in elf.name.lower() for token in ("bluetooth", "fm", "hci")):
+            continue
+        proc = subprocess.run([strings_tool, "-a", "-n", "4", str(elf)],
+                              capture_output=True, text=True, errors="replace")
+        hits = sorted({line.strip() for line in proc.stdout.splitlines()
+                       if string_pattern.search(line)})
+        if hits:
+            lines.append(f"===== RELEVANT ELF STRINGS: {elf} =====")
+            lines.extend(f"  {item[:300]}" for item in hits[:500])
+            lines.append("")
 
 # 4) Explicitly inventory transport-related strings and references in init/config.
 lines.append("")
