@@ -136,10 +136,15 @@ jobs:
           # explicitly disable host iomem probing; DRAM base stays null unless
           # independently supplied from target-specific evidence.
           XBL_CONFIG="$(find audit-report/working/selected -maxdepth 1 -type f -name 'bl__xbl_config.elf' -print -quit)"
-          if [ -n "$XBL_CONFIG" ]; then
-            /tmp/GhostLock/build/extract/release/ghostlock-extract "$BOOT_IMAGE" --xbl-config "$XBL_CONFIG" --iomem /dev/null --format conf --out audit-report/ghostlock/SM-X216B-Android16-candidate.conf > audit-report/ghostlock/extractor.log 2>&1
-          else
-            /tmp/GhostLock/build/extract/release/ghostlock-extract "$BOOT_IMAGE" --iomem /dev/null --format conf --out audit-report/ghostlock/SM-X216B-Android16-candidate.conf > audit-report/ghostlock/extractor.log 2>&1
+          UEFI_IMAGE="$(find audit-report/working/selected -maxdepth 1 -type f -iname '*uefi*' -print -quit)"
+          EXTRA_ARGS=(--iomem /dev/null)
+          if [ -n "$XBL_CONFIG" ]; then EXTRA_ARGS+=(--xbl-config "$XBL_CONFIG"); fi
+          if [ -n "$UEFI_IMAGE" ]; then EXTRA_ARGS+=(--uefi "$UEFI_IMAGE"); fi
+          printf 'XBL_CONFIG=%s\nUEFI_IMAGE=%s\n' "${XBL_CONFIG:-none}" "${UEFI_IMAGE:-none}" > audit-report/ghostlock/input-sources.txt
+          /tmp/GhostLock/build/extract/release/ghostlock-extract "$BOOT_IMAGE" "${EXTRA_ARGS[@]}" --format conf --out audit-report/ghostlock/SM-X216B-Android16-candidate.conf > audit-report/ghostlock/extractor.log 2>&1
+          rc=$?
+          if [ "$rc" -eq 0 ]; then
+            /tmp/GhostLock/build/extract/release/ghostlock-extract "$BOOT_IMAGE" "${EXTRA_ARGS[@]}" --format json --out audit-report/ghostlock/extractor-offsets.json >> audit-report/ghostlock/extractor.log 2>&1
           fi
           rc=$?
           set -e
@@ -196,5 +201,6 @@ jobs:
             audit-report/ghostlock/*.conf
             audit-report/ghostlock/*.txt
             audit-report/ghostlock/*.log
+          audit-report/ghostlock/*.json
           if-no-files-found: warn
           retention-days: 14
