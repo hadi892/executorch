@@ -78,7 +78,7 @@ jobs:
             --select BL \
             --out-dir work/bl \
             --threads 8
-          find work/bl -maxdepth 1 -type f -printf '%f %s bytes\\n'
+          find work/bl -maxdepth 1 -type f -printf '%f %s bytes\n'
 
       - name: Inventory exact AP and BL archives and extract matching bootloader images
         shell: bash
@@ -108,7 +108,7 @@ jobs:
                           continue
                       name = Path(member.name).name
                       base = name[:-4] if name.endswith(".lz4") else name
-                      report.append(f"{name}\\t{member.size}")
+                      report.append(f"{name}\t{member.size}")
                       if base not in wanted:
                           continue
                       if base in found:
@@ -138,7 +138,7 @@ jobs:
                       digest = hashlib.sha256(target.read_bytes()).hexdigest()
                       print(f"Extracted {base} from {component.upper()}: {target.stat().st_size} bytes SHA256={digest}")
 
-          (out / "AP_BL_IMAGE_INVENTORY.txt").write_text("\\n".join(report) + "\\n")
+          (out / "AP_BL_IMAGE_INVENTORY.txt").write_text("\n".join(report) + "\n")
           for item in sorted(wanted):
               if item not in found:
                   print(f"NOTICE: {item} is absent from both exact AP and BL archives; no substitute was used.")
@@ -183,15 +183,15 @@ jobs:
           image = Path("output/boot.img").read_bytes()
           if not image.startswith(b"ANDROID!"):
               raise SystemExit("boot.img does not contain Android boot-image magic; refusing to publish it.")
-          Path("output/boot.img.sha256").write_text(hashlib.sha256(image).hexdigest() + "  boot.img\\n")
+          Path("output/boot.img.sha256").write_text(hashlib.sha256(image).hexdigest() + "  boot.img\n")
           Path("output/BUILD.txt").write_text(
-              "Device: Samsung SM-X216B (gta9p)\\n"
-              "Region: KSA\\n"
-              "Build: X216BXXSCEZEB\\n"
-              "Source: Samsung FUS AP component\\n"
-              "Image: boot.img extracted from boot.img.lz4\\n"
-              "Validation: Android boot image magic verified\\n"
-              "This artifact is for inspection/profile parsing only; it has not been flashed or tested.\\n"
+              "Device: Samsung SM-X216B (gta9p)\n"
+              "Region: KSA\n"
+              "Build: X216BXXSCEZEB\n"
+              "Source: Samsung FUS AP component\n"
+              "Image: boot.img extracted from boot.img.lz4\n"
+              "Validation: Android boot image magic verified\n"
+              "This artifact is for inspection/profile parsing only; it has not been flashed or tested.\n"
           )
           print(f"Validated boot.img: {len(image)} bytes")
           PY
