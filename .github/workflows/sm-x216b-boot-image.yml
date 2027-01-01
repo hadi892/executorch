@@ -70,50 +70,51 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          AP_ARCHIVE="$(find work/ap -maxdepth 1 -type f -name '*.tar.md5' -print -quit)"
-          if [ -z "$AP_ARCHIVE" ]; then
-            AP_ARCHIVE="$(find work/ap -maxdepth 1 -type f -name '*.tar' -print -quit)"
-          fi
-          if [ -z "$AP_ARCHIVE" ]; then
-            echo "No AP tar/tar.md5 archive was downloaded."
-            exit 1
-          fi
-          python3 - "$AP_ARCHIVE" <<'PY'
-          import sys, tarfile
+          python3 - <<'PY'
+          import glob
+          import hashlib
+          import subprocess
+          import tarfile
           from pathlib import Path
-          archive = Path(sys.argv[1])
-          out = Path("work/boot.img.lz4")
+
+          archives = sorted(glob.glob("work/ap/*.tar.md5")) or sorted(glob.glob("work/ap/*.tar"))
+          if len(archives) != 1:
+              raise SystemExit(f"Expected one AP archive, found {len(archives)}")
+          archive = Path(archives[0])
+          compressed = Path("work/boot.img.lz4")
+          output = Path("output")
+          output.mkdir(exist_ok=True)
+
           with tarfile.open(archive, "r:*") as tf:
-              matches = [m for m in tf.getmembers() if m.isfile() and Path(m.name).name == "boot.img.lz4"]
+              matches = [m for m in tf.getmembers()
+                         if m.isfile() and Path(m.name).name == "boot.img.lz4"]
               if len(matches) != 1:
                   raise SystemExit(f"Expected exactly one boot.img.lz4; found {len(matches)}")
-              src = tf.extractfile(matches[0])
-              if src is None:
+              source = tf.extractfile(matches[0])
+              if source is None:
                   raise SystemExit("Could not read boot.img.lz4 from AP archive")
-              with src, out.open("wb") as dst:
-                  while chunk := src.read(4 * 1024 * 1024):
-                      dst.write(chunk)
-          print(f"Extracted compressed boot image: {out.stat().st_size} bytes")
-          PY
-          lz4 -d -f work/boot.img.lz4 output/boot.img
-          python3 - <<'PY'
-          from pathlib import Path
-          import hashlib
-          p = Path("output/boot.img")
-          data = p.read_bytes()
-          if not data.startswith(b"ANDROID!"):
+              with source, compressed.open("wb") as destination:
+                  while True:
+                      chunk = source.read(4 * 1024 * 1024)
+                      if not chunk:
+                          break
+                      destination.write(chunk)
+
+          subprocess.run(["lz4", "-d", "-f", str(compressed), "output/boot.img"], check=True)
+          image = Path("output/boot.img").read_bytes()
+          if not image.startswith(b"ANDROID!"):
               raise SystemExit("boot.img does not contain Android boot-image magic; refusing to publish it.")
-          (Path("output/boot.img.sha256")).write_text(hashlib.sha256(data).hexdigest() + "  boot.img\n")
-          (Path("output/BUILD.txt")).write_text(
-              "Device: Samsung SM-X216B (gta9p)\n"
-              "Region: KSA\n"
-              "Build: X216BXXSCEZEB\n"
-              "Source: Samsung FUS AP component\n"
-              "Image: boot.img extracted from boot.img.lz4\n"
-              "Validation: Android boot image magic verified\n"
-              "This artifact is for inspection/profile parsing only; it has not been flashed or tested.\n"
+          Path("output/boot.img.sha256").write_text(hashlib.sha256(image).hexdigest() + "  boot.img\\n")
+          Path("output/BUILD.txt").write_text(
+              "Device: Samsung SM-X216B (gta9p)\\n"
+              "Region: KSA\\n"
+              "Build: X216BXXSCEZEB\\n"
+              "Source: Samsung FUS AP component\\n"
+              "Image: boot.img extracted from boot.img.lz4\\n"
+              "Validation: Android boot image magic verified\\n"
+              "This artifact is for inspection/profile parsing only; it has not been flashed or tested.\\n"
           )
-          print(f"Validated boot.img: {len(data)} bytes")
+          print(f"Validated boot.img: {len(image)} bytes")
           PY
 
       - name: Upload only boot.img and verification metadata
