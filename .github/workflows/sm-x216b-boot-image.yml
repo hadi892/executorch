@@ -177,6 +177,22 @@ jobs:
           echo "Created filename alias only; contents are byte-identical (ELF is not converted to IMG)."
           sha256sum "$SOURCE" "$ALIAS"
 
+      - name: Create Sesame-compatible filename alias for uefi.elf when present
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="output/bootloader/uefi.elf"
+          ALIAS="output/bootloader/uefi.img"
+          if [ -f "$SOURCE" ]; then
+            cp -- "$SOURCE" "$ALIAS"
+            cmp -- "$SOURCE" "$ALIAS"
+            echo "Created uefi.img filename alias; contents are byte-identical to uefi.elf (no format conversion)."
+            sha256sum "$SOURCE" "$ALIAS"
+          else
+            echo "No uefi.elf was found in AP, BL, CP, CSC or HOME_CSC. No uefi.img alias was created."
+            echo "Do not substitute imagefv.elf or uefi_sec.mbn."
+          fi
+
       - name: Extract and validate boot.img
         shell: bash
         run: |
