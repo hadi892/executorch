@@ -80,7 +80,24 @@ jobs:
             --threads 8
           find work/bl -maxdepth 1 -type f -printf '%f %s bytes\n'
 
-      - name: Inventory exact AP and BL archives and extract matching bootloader images
+      - name: Download CP, CSC and HOME_CSC components from the same exact firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          for COMPONENT in CP CSC HOME_CSC; do
+            KEY="$(echo "$COMPONENT" | tr '[:upper:]' '[:lower:]')"
+            mkdir -p "work/$KEY"
+            samloader download \
+              --model SM-X216B \
+              --region KSA \
+              --version "$FUS_VERSION" \
+              --select "$COMPONENT" \
+              --out-dir "work/$KEY" \
+              --threads 8
+            find "work/$KEY" -maxdepth 1 -type f -printf '%f %s bytes\\n'
+          done
+
+      - name: Inventory AP, BL, CP, CSC and HOME_CSC archives and extract boot-platform files
         shell: bash
         run: |
           set -euo pipefail
@@ -93,11 +110,11 @@ jobs:
 
           out = Path("output/bootloader")
           out.mkdir(parents=True, exist_ok=True)
-          wanted = {"xbl_config.img", "uefi.img"}
+          wanted = {"xbl_config.elf", "uefi.elf", "xbl.elf", "abl.elf", "imagefv.elf", "uefi_sec.mbn", "grd_fw.img"}
           found = set()
           report = []
 
-          for component in ("ap", "bl"):
+          for component in ("ap", "bl", "cp", "csc", "home_csc"):
               archives = sorted(glob.glob(f"work/{component}/*.tar.md5")) or sorted(glob.glob(f"work/{component}/*.tar"))
               if len(archives) != 1:
                   raise SystemExit(f"Expected one {component.upper()} archive, found {len(archives)}")
@@ -112,7 +129,7 @@ jobs:
                       if base not in wanted:
                           continue
                       if base in found:
-                          raise SystemExit(f"Duplicate {base} across AP/BL archives")
+                          raise SystemExit(f"Duplicate {base} across firmware components")
                       source = tf.extractfile(member)
                       if source is None:
                           raise SystemExit(f"Could not read {name}")
@@ -138,11 +155,11 @@ jobs:
                       digest = hashlib.sha256(target.read_bytes()).hexdigest()
                       print(f"Extracted {base} from {component.upper()}: {target.stat().st_size} bytes SHA256={digest}")
 
-          (out / "AP_BL_IMAGE_INVENTORY.txt").write_text("\n".join(report) + "\n")
+          (out / "AP_BL_CP_CSC_HOME_CSC_IMAGE_INVENTORY.txt").write_text("\n".join(report) + "\n")
           for item in sorted(wanted):
               if item not in found:
-                  print(f"NOTICE: {item} is absent from both exact AP and BL archives; no substitute was used.")
-          print("Exact image inventory completed.")
+                  print(f"NOTICE: {item} is absent from all five exact firmware components.")
+          print("Five-component firmware inventory completed.")
           PY
 
       - name: Extract and validate boot.img
