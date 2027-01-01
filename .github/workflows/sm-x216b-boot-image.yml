@@ -162,6 +162,21 @@ jobs:
           print("Five-component firmware inventory completed.")
           PY
 
+      - name: Create Sesame-compatible filename alias for xbl_config.elf
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="output/bootloader/xbl_config.elf"
+          ALIAS="output/bootloader/xbl_config.img"
+          if [ ! -f "$SOURCE" ]; then
+            echo "xbl_config.elf was not extracted from the exact firmware; no alias will be created."
+            exit 1
+          fi
+          cp -- "$SOURCE" "$ALIAS"
+          cmp -- "$SOURCE" "$ALIAS"
+          echo "Created filename alias only; contents are byte-identical (ELF is not converted to IMG)."
+          sha256sum "$SOURCE" "$ALIAS"
+
       - name: Extract and validate boot.img
         shell: bash
         run: |
