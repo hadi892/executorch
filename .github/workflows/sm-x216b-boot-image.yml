@@ -1,0 +1,128 @@
+name: SM-X216B Android 16 - extract boot.img from Samsung FUS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extract-boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Install extraction tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl unzip lz4 python3
+
+      - name: Install samloader
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 4 --retry-all-errors \
+            https://github.com/topjohnwu/samloader-rs/releases/download/3.0.0/samloader-v3.0.0-linux-x86_64.zip \
+            -o /tmp/samloader.zip
+          mkdir -p /tmp/samloader
+          unzip -q /tmp/samloader.zip -d /tmp/samloader
+          SAMLOADER="$(find /tmp/samloader -type f -name samloader -perm -u+x | head -n1)"
+          test -n "$SAMLOADER"
+          sudo install "$SAMLOADER" /usr/local/bin/samloader
+          samloader --version
+
+      - name: Resolve exact installed KSA firmware build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work/ap output
+          samloader check-update --model SM-X216B --region KSA --all 2>&1 | tee work/fus-history.txt
+          VERSION="$(python3 - <<'PY'
+          from pathlib import Path
+          matches = [
+              line.strip()
+              for line in Path("work/fus-history.txt").read_text(errors="replace").splitlines()
+              if line.strip().startswith("X216BXXSCEZEB/")
+          ]
+          if not matches:
+              raise SystemExit("Exact X216BXXSCEZEB firmware was not found in KSA FUS history. Stopping; no substitute build will be used.")
+          print(matches[0])
+          PY
+          )"
+          echo "FUS_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Using exact FUS version: $VERSION"
+
+      - name: Download AP component only
+        shell: bash
+        run: |
+          set -euo pipefail
+          samloader download \
+            --model SM-X216B \
+            --region KSA \
+            --version "$FUS_VERSION" \
+            --select AP \
+            --out-dir work/ap \
+            --threads 8
+          find work/ap -maxdepth 1 -type f -printf '%f %s bytes\n'
+
+      - name: Extract and validate boot.img
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import lz4.frame
+          PY
+          AP_ARCHIVE="$(find work/ap -maxdepth 1 -type f \\( -name '*.tar.md5' -o -name '*.tar' \\) -print -quit)"
+          if [ -z "$AP_ARCHIVE" ]; then
+            echo "No AP tar/tar.md5 archive was downloaded."
+            exit 1
+          fi
+          python3 - "$AP_ARCHIVE" <<'PY'
+          import sys, tarfile
+          from pathlib import Path
+          archive = Path(sys.argv[1])
+          out = Path("work/boot.img.lz4")
+          with tarfile.open(archive, "r:*") as tf:
+              matches = [m for m in tf.getmembers() if m.isfile() and Path(m.name).name == "boot.img.lz4"]
+              if len(matches) != 1:
+                  raise SystemExit(f"Expected exactly one boot.img.lz4; found {len(matches)}")
+              src = tf.extractfile(matches[0])
+              if src is None:
+                  raise SystemExit("Could not read boot.img.lz4 from AP archive")
+              with src, out.open("wb") as dst:
+                  while chunk := src.read(4 * 1024 * 1024):
+                      dst.write(chunk)
+          print(f"Extracted compressed boot image: {out.stat().st_size} bytes")
+          PY
+          lz4 -d -f work/boot.img.lz4 output/boot.img
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          p = Path("output/boot.img")
+          data = p.read_bytes()
+          if not data.startswith(b"ANDROID!"):
+              raise SystemExit("boot.img does not contain Android boot-image magic; refusing to publish it.")
+          (Path("output/boot.img.sha256")).write_text(hashlib.sha256(data).hexdigest() + "  boot.img\n")
+          (Path("output/BUILD.txt")).write_text(
+              "Device: Samsung SM-X216B (gta9p)\n"
+              "Region: KSA\n"
+              "Build: X216BXXSCEZEB\n"
+              "Source: Samsung FUS AP component\n"
+              "Image: boot.img extracted from boot.img.lz4\n"
+              "Validation: Android boot image magic verified\n"
+              "This artifact is for inspection/profile parsing only; it has not been flashed or tested.\n"
+          )
+          print(f"Validated boot.img: {len(data)} bytes")
+          PY
+
+      - name: Upload only boot.img and verification metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: SM-X216B-X216BXXSCEZEB-boot-image
+          path: |
+            output/boot.img
+            output/boot.img.sha256
+            output/BUILD.txt
+          if-no-files-found: error
+          retention-days: 1
