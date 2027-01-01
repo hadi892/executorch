@@ -87,7 +87,6 @@ jobs:
           python3 - <<'PY'
           import glob
           import hashlib
-          import lz4.frame
           import subprocess
           import tarfile
           from pathlib import Path
