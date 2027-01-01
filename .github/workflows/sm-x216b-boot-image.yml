@@ -80,7 +80,7 @@ jobs:
             --threads 8
           find work/bl -maxdepth 1 -type f -printf '%f %s bytes\\n'
 
-      - name: Extract xbl_config.img and UEFI image from BL
+      - name: Inventory exact AP and BL archives and extract matching bootloader images
         shell: bash
         run: |
           set -euo pipefail
@@ -91,60 +91,58 @@ jobs:
           import tarfile
           from pathlib import Path
 
-          archives = sorted(glob.glob("work/bl/*.tar.md5")) or sorted(glob.glob("work/bl/*.tar"))
-          if len(archives) != 1:
-              raise SystemExit(f"Expected one BL archive, found {len(archives)}")
           out = Path("output/bootloader")
           out.mkdir(parents=True, exist_ok=True)
           wanted = {"xbl_config.img", "uefi.img"}
           found = set()
-          inventory = []
+          report = []
 
-          with tarfile.open(archives[0], "r:*") as tf:
-              for member in tf.getmembers():
-                  if not member.isfile():
-                      continue
-                  name = Path(member.name).name
-                  base = name[:-4] if name.endswith(".lz4") else name
-                  if base.endswith(".img"):
-                      inventory.append(name)
-                  if base not in wanted:
-                      continue
-                  if base in found:
-                      raise SystemExit(f"Duplicate {base} entries in BL archive")
-                  source = tf.extractfile(member)
-                  if source is None:
-                      raise SystemExit(f"Could not read {name}")
-                  target = out / base
-                  if name.endswith(".lz4"):
-                      temp = out / (base + ".lz4")
-                      with source, temp.open("wb") as dst:
-                          while True:
-                              chunk = source.read(4 * 1024 * 1024)
-                              if not chunk:
-                                  break
-                              dst.write(chunk)
-                      subprocess.run(["lz4", "-d", "-f", str(temp), str(target)], check=True)
-                      temp.unlink()
-                  else:
-                      with source, target.open("wb") as dst:
-                          while True:
-                              chunk = source.read(4 * 1024 * 1024)
-                              if not chunk:
-                                  break
-                              dst.write(chunk)
-                  found.add(base)
-                  digest = hashlib.sha256(target.read_bytes()).hexdigest()
-                  print(f"Extracted {base}: {target.stat().st_size} bytes SHA256={digest}")
+          for component in ("ap", "bl"):
+              archives = sorted(glob.glob(f"work/{component}/*.tar.md5")) or sorted(glob.glob(f"work/{component}/*.tar"))
+              if len(archives) != 1:
+                  raise SystemExit(f"Expected one {component.upper()} archive, found {len(archives)}")
+              report.append(f"[{component.upper()}] {Path(archives[0]).name}")
+              with tarfile.open(archives[0], "r:*") as tf:
+                  for member in tf.getmembers():
+                      if not member.isfile():
+                          continue
+                      name = Path(member.name).name
+                      base = name[:-4] if name.endswith(".lz4") else name
+                      report.append(f"{name}\\t{member.size}")
+                      if base not in wanted:
+                          continue
+                      if base in found:
+                          raise SystemExit(f"Duplicate {base} across AP/BL archives")
+                      source = tf.extractfile(member)
+                      if source is None:
+                          raise SystemExit(f"Could not read {name}")
+                      target = out / base
+                      if name.endswith(".lz4"):
+                          temp = out / (base + ".lz4")
+                          with source, temp.open("wb") as dst:
+                              while True:
+                                  chunk = source.read(4 * 1024 * 1024)
+                                  if not chunk:
+                                      break
+                                  dst.write(chunk)
+                          subprocess.run(["lz4", "-d", "-f", str(temp), str(target)], check=True)
+                          temp.unlink()
+                      else:
+                          with source, target.open("wb") as dst:
+                              while True:
+                                  chunk = source.read(4 * 1024 * 1024)
+                                  if not chunk:
+                                      break
+                                  dst.write(chunk)
+                      found.add(base)
+                      digest = hashlib.sha256(target.read_bytes()).hexdigest()
+                      print(f"Extracted {base} from {component.upper()}: {target.stat().st_size} bytes SHA256={digest}")
 
-          (out / "BL_IMAGE_INVENTORY.txt").write_text(
-              "BL image entries found in exact Samsung FUS package:\\n" +
-              "\\n".join(sorted(inventory)) + "\\n"
-          )
-          if "xbl_config.img" not in found:
-              raise SystemExit("xbl_config.img was not present in this exact BL archive; refusing to substitute another file.")
-          if "uefi.img" not in found:
-              print("NOTE: uefi.img was not present as a standalone image in this BL archive.")
+          (out / "AP_BL_IMAGE_INVENTORY.txt").write_text("\\n".join(report) + "\\n")
+          for item in sorted(wanted):
+              if item not in found:
+                  print(f"NOTICE: {item} is absent from both exact AP and BL archives; no substitute was used.")
+          print("Exact image inventory completed.")
           PY
 
       - name: Extract and validate boot.img
@@ -209,13 +207,12 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Upload bootloader profile images
+      - name: Upload bootloader profile inventory and any exact images found
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: SM-X216B-X216BXXSCEZEB-bootloader-profile
           path: |
-            output/bootloader/xbl_config.img
-            output/bootloader/uefi.img
-            output/bootloader/BL_IMAGE_INVENTORY.txt
+            output/bootloader/*
           if-no-files-found: warn
           retention-days: 1
