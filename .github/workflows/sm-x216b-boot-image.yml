@@ -94,7 +94,7 @@ jobs:
               --select "$COMPONENT" \
               --out-dir "work/$KEY" \
               --threads 8
-            find "work/$KEY" -maxdepth 1 -type f -printf '%f %s bytes\\n'
+            find "work/$KEY" -maxdepth 1 -type f -printf '%f %s bytes\n'
           done
 
       - name: Inventory AP, BL, CP, CSC and HOME_CSC archives and extract boot-platform files
@@ -110,7 +110,7 @@ jobs:
 
           out = Path("output/bootloader")
           out.mkdir(parents=True, exist_ok=True)
-          wanted = {"xbl_config.elf", "uefi.elf", "xbl.elf", "abl.elf", "imagefv.elf", "uefi_sec.mbn", "grd_fw.img"}
+          wanted = {"xbl_config.img", "xbl_config.elf", "uefi.img", "uefi.elf", "xbl.elf", "abl.elf", "imagefv.elf", "uefi_sec.mbn", "grd_fw.img"}
           found = set()
           report = []
 
